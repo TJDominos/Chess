@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: "SF Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --bg-canvas: #f4f2ee;
+    --bg-surface: #ffffff;
+    --bg-subtle: #ece8e1;
+    --border-hairline: #e4e0d8;
+    --ink-primary: #1f1d1a;
+    --ink-secondary: #3f3b35;
+    --ink-muted: #666057;
+    --accent-primary: #3b7a57;
+    --accent-primary-hover: #2e6346;
+    --accent-danger: #c23b33;
+    --board-light: #f0d9b5;
+    --board-dark: #b58863;
+    --board-frame: #d6c2a3;
+    --board-last-light: #e7e28a;
+    --board-last-dark: #c9bd52;
+    --board-selected: #bbc662;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100dvh;
+    width: 100vw;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior: none;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
