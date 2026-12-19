@@ -165,8 +165,8 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
           </div>
 
           {/* Zone 3 (Time Controls) + Zone 4 (Balanced Play CTA) */}
-          <div className="flex-[3.45] min-w-[232px] flex items-center gap-1.5 lg:pl-2 lg:border-l lg:border-[#E2D8C7]">
-            <div className="flex-[2.1] flex items-center gap-1 min-w-0">
+          <div className="flex-[3.7] min-w-[252px] flex items-center gap-1.5 lg:pl-2 lg:border-l lg:border-[#E2D8C7]">
+            <div className="flex-[2.4] flex items-center gap-1 min-w-0">
               {PLAY_QUICK_CLOCKS.map((tcId) => {
                 const tc = TIME_CONTROLS[tcId];
                 const isUnlimited = tcId === 'unlimited';
@@ -176,7 +176,7 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
                     type="button"
                     onClick={() => onSelectClock(tcId)}
                     className={`${
-                      isUnlimited ? 'flex-[1.45]' : 'flex-1'
+                      isUnlimited ? 'flex-[1.55] min-w-[64px]' : 'flex-1 min-w-[44px]'
                     } h-8 px-1.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E6F4E]/40 ${
                       selectedClock === tcId
                         ? 'border-[#2E6F4E] bg-[#2E6F4E]/14 text-[#1F1A17]'
@@ -192,7 +192,7 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
             <button
               type="button"
               onClick={handlePlay}
-              className="flex-[1.25] min-w-[84px] lg:max-w-[120px] h-8 px-2.5 rounded-lg bg-[#216342] hover:bg-[#184D32] text-[#FDFBF7] text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-[#216342]/50"
+              className="shrink-0 min-w-[78px] h-8 px-3 rounded-lg bg-[#216342] hover:bg-[#184D32] text-[#FDFBF7] text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-[#216342]/50"
             >
               <Play className="w-3.5 h-3.5 fill-current shrink-0" />
               <span>{t.playPanel.startPlayBtn}</span>

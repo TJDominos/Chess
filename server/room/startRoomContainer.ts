@@ -1,4 +1,3 @@
-import 'dotenv/config';
 import { createGameServer } from '@randseed/server-sdk';
 import { randseedChessGameServer } from '../game/randseedGameServer.ts';
 

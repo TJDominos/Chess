@@ -27,9 +27,10 @@ function createInitialClientState(): ChessBackendState {
     pendingActionId: null,
     roomTransitioning: false,
     shellStatus: {
-      sdkVersion: '0.15.0',
+      sdkVersion: '0.16.6',
       mode,
       embedded: false,
+      runtimeConnected: false,
       gameId: null,
       hostOrigin: null,
       bridgeActive: false,
@@ -140,6 +141,11 @@ export function useChessClient(onTableOpened?: (role: 'player' | 'spectator') =>
     clientRef.current?.requestHistory(limit);
   }, []);
 
+  const loadMatchReplay = useCallback(async (matchId: string) => {
+    if (!clientRef.current?.loadMatchReplay) return null;
+    return clientRef.current.loadMatchReplay(matchId);
+  }, []);
+
   return {
     mode: state.mode,
     playerId: state.playerId,
@@ -171,5 +177,6 @@ export function useChessClient(onTableOpened?: (role: 'player' | 'spectator') =>
     sendTableAction,
     requestLeaderboard,
     requestHistory,
+    loadMatchReplay,
   };
 }

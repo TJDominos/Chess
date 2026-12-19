@@ -9,6 +9,8 @@ import {
   type JsonValue,
   type RoomActionReceipt,
   type RoomConnectionStatus,
+  type RoomErrorDiagnosticSummary,
+  type RoomJoinDiagnosticError,
   type RoomPlayer,
   type RoomReadyReceipt,
   type RoomSnapshot,
@@ -33,7 +35,7 @@ export interface AuthoritativeWireState {
   [key: string]: JsonValue;
 }
 
-function isAuthoritativeWireState(value: JsonValue): value is AuthoritativeWireState {
+export function isAuthoritativeWireState(value: JsonValue): value is AuthoritativeWireState {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return false;
   }
@@ -59,7 +61,7 @@ function getSeatOwnerFromWireState(
   return typeof pid === 'string' ? pid : '';
 }
 
-function buildGuardedActionToken(
+export function buildGuardedActionToken(
   action: ChessActionPayload,
   state: AuthoritativeWireState,
   playerId: string
@@ -86,6 +88,53 @@ function buildGuardedActionToken(
   return undefined;
 }
 
+export interface StaleTickRetryCheck {
+  error: unknown;
+  action: ChessActionPayload;
+  initialGuard: string | undefined;
+  initialRoomId: string;
+  initialMatchId: string;
+  initialPlayerId: string;
+  initialTick: number;
+  status: RoomConnectionStatus;
+  currentRoomId: string | undefined;
+  currentPlayerId: string | undefined;
+  latestSnapshot: Pick<RoomSnapshot, 'matchId' | 'tick'> | null;
+  latestState: AuthoritativeWireState | null;
+}
+
+/**
+ * Pure policy check for bounded single retry after an explicit un-queued `409 stale_tick`.
+ * Ordinary 409, timeout, network error, or unresolved receipt MUST NOT auto-retry.
+ */
+export function canRetryStaleTickAction(check: StaleTickRetryCheck): string | null {
+  const isExplicitStaleTick =
+    check.error instanceof RoomClientError &&
+    check.error.status === 409 &&
+    check.error.inputConflict === 'stale_tick';
+
+  if (!isExplicitStaleTick) return null;
+  if (!GUARDED_HUMAN_ACTIONS.has(check.action.type)) return null;
+  if (!isValidActionGuard(check.initialGuard)) return null;
+  if (check.status !== 'connected') return null;
+  if (!check.currentRoomId || check.currentRoomId !== check.initialRoomId) return null;
+  if (!check.currentPlayerId || check.currentPlayerId !== check.initialPlayerId) return null;
+  if (!check.latestSnapshot || !check.latestState) return null;
+  if (check.latestSnapshot.matchId !== check.initialMatchId) return null;
+  if (check.latestSnapshot.tick <= check.initialTick) return null;
+  if (check.latestState.status !== 'active') return null;
+
+  const reconciledGuard = buildGuardedActionToken(
+    check.action,
+    check.latestState,
+    check.currentPlayerId
+  );
+  if (reconciledGuard !== check.initialGuard || !isValidActionGuard(reconciledGuard)) {
+    return null;
+  }
+  return reconciledGuard;
+}
+
 function createScopedActionId(): string {
   return `act_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -96,19 +145,21 @@ export interface RandseedRoomAdapterCallbacks {
   onPendingChange?: (pendingActionId: string | null) => void;
   onPlayersChanged?: (players: RoomPlayer[]) => void;
   onError?: (error: RoomClientError) => void;
+  onJoinDiagnosticError?: (error: RoomJoinDiagnosticError) => void;
 }
 
 /**
- * Single-snapshot wrapper over `@randseed/game-sdk@0.14.0` `RoomClient`:
+ * Single-snapshot wrapper over `@randseed/game-sdk@0.16.6` `RoomClient`:
  * - UI & submissions share the exact same `RoomSnapshot`; never caches/overwrites `expectedTick`
  *   and never polls raw `/api/room/:roomId/state` to mutate actionable state.
- * - Attaches 1-128 byte ASCII `[A-Za-z0-9._:-]` `data.actionGuard` ONLY to manifest-declared
- *   `guardedHumanActions` (`move`, `join_seat`).
+ * - Attaches 1-128 byte ASCII `[A-Za-z0-9._:-]` `data.actionGuard` ONLY to guarded actions
+ *   (`move`, `join_seat`).
  * - Confirms strictly on authoritative `RoomActionReceipt` (`applied` | `rejected` | `unresolved`),
  *   never on HTTP `202` queued status.
  * - Retries at most ONCE ONLY on explicit `409 stale_tick` (un-queued) after SDK snapshot
- *   reconciliation verifies the exact same guard token; never auto-resends on ordinary 409,
- *   timeout, network failure, or `unresolved` receipt.
+ *   reconciliation confirms same room/match/player, strictly newer tick, active match, and
+ *   identical guard token; uses a new actionId. Never auto-resends on ordinary 409, timeout,
+ *   network failure, or `unresolved` receipt.
  */
 export class RandseedRoomSessionAdapter {
   private roomClient: RoomClient | null = null;
@@ -155,6 +206,9 @@ export class RandseedRoomSessionAdapter {
         onError: (err) => {
           this.callbacks.onError?.(err);
         },
+        ...(callbacks.onJoinDiagnosticError
+          ? { onJoinDiagnosticError: callbacks.onJoinDiagnosticError }
+          : {}),
       });
     } catch {
       this.roomClient = null;
@@ -195,6 +249,10 @@ export class RandseedRoomSessionAdapter {
     return this.roomClient?.allocation ?? null;
   }
 
+  getErrorDiagnosticSummary(): RoomErrorDiagnosticSummary | undefined {
+    return this.roomClient?.getErrorDiagnosticSummary();
+  }
+
   async warm(): Promise<RoomWarmReceipt | null> {
     if (!this.roomClient) return null;
     return this.roomClient.warm();
@@ -217,19 +275,28 @@ export class RandseedRoomSessionAdapter {
    * Resolves ONLY after receiving an authoritative `RoomActionReceipt` (`applied` / `rejected` / `unresolved`).
    */
   async sendAction(action: ChessActionPayload, actionId?: string): Promise<RoomActionReceipt> {
-    if (!this.roomClient || this.roomClient.status !== 'connected' || !this.latestState) {
+    if (
+      !this.roomClient ||
+      this.roomClient.status !== 'connected' ||
+      !this.latestState ||
+      !this.latestSnapshot
+    ) {
       throw new RoomClientError('NOT_CONNECTED', 'RoomClient is not connected with a valid snapshot.');
     }
     if (this.pendingActionId !== null) {
       throw new RoomClientError('INPUT_PENDING', 'Wait for the current action receipt.');
     }
 
-    const playerId = this.roomClient.allocation?.playerId ?? '';
+    const initialRoomId = this.roomClient.allocation?.roomId ?? '';
+    const initialPlayerId = this.roomClient.allocation?.playerId ?? '';
+    const initialMatchId = this.latestSnapshot.matchId;
+    const initialTick = this.latestSnapshot.tick;
+
     const isGuardedAction = GUARDED_HUMAN_ACTIONS.has(action.type);
     const initialGuard = isGuardedAction
       ? action.actionGuard && isValidActionGuard(action.actionGuard)
         ? action.actionGuard
-        : buildGuardedActionToken(action, this.latestState, playerId)
+        : buildGuardedActionToken(action, this.latestState, initialPlayerId)
       : undefined;
 
     if (isGuardedAction && !isValidActionGuard(initialGuard)) {
@@ -246,30 +313,28 @@ export class RandseedRoomSessionAdapter {
     try {
       return await this.roomClient.sendAction(firstPayload, firstActionId);
     } catch (error) {
-      // ONLY explicit 409 stale_tick (never queued) + guarded action + reconciled identical guard token -> retry ONCE.
-      // Ordinary 409, timeout, network error, or unresolved receipt MUST NOT auto-retry.
-      const isExplicitStaleTick =
-        error instanceof RoomClientError &&
-        error.status === 409 &&
-        error.inputConflict === 'stale_tick';
+      const reconciledGuard = canRetryStaleTickAction({
+        error,
+        action,
+        initialGuard,
+        initialRoomId,
+        initialMatchId,
+        initialPlayerId,
+        initialTick,
+        status: this.roomClient.status,
+        currentRoomId: this.roomClient.allocation?.roomId,
+        currentPlayerId: this.roomClient.allocation?.playerId,
+        latestSnapshot: this.latestSnapshot,
+        latestState: this.latestState,
+      });
 
-      if (
-        isExplicitStaleTick &&
-        isGuardedAction &&
-        initialGuard &&
-        this.roomClient.status === 'connected' &&
-        this.latestState &&
-        this.latestState.status === 'active'
-      ) {
-        const reconciledGuard = buildGuardedActionToken(action, this.latestState, playerId);
-        if (reconciledGuard === initialGuard && isValidActionGuard(reconciledGuard)) {
-          const retryActionId = createScopedActionId();
-          this.setPendingAction(retryActionId);
-          return await this.roomClient.sendAction(
-            this.serializePayload(action, reconciledGuard),
-            retryActionId
-          );
-        }
+      if (reconciledGuard) {
+        const retryActionId = createScopedActionId();
+        this.setPendingAction(retryActionId);
+        return await this.roomClient.sendAction(
+          this.serializePayload(action, reconciledGuard),
+          retryActionId
+        );
       }
 
       throw error;
@@ -334,6 +399,13 @@ export class RandseedRoomSessionAdapter {
   private handleSnapshot(snapshot: RoomSnapshot): void {
     const validatedState = readRoomSnapshotState(snapshot, isAuthoritativeWireState);
     if (this.latestSnapshot && this.latestSnapshot.matchId !== snapshot.matchId) {
+      this.setPendingAction(null);
+    }
+    if (
+      this.pendingActionId &&
+      Array.isArray(snapshot.actionReceipts) &&
+      snapshot.actionReceipts.some((r) => r.actionId === this.pendingActionId)
+    ) {
       this.setPendingAction(null);
     }
     this.latestSnapshot = snapshot;

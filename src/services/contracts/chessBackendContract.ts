@@ -13,9 +13,10 @@ import type {
 } from '../../shared/types';
 
 export interface RandseedShellStatus {
-  sdkVersion: '0.15.0';
+  sdkVersion: '0.16.6';
   mode: BackendMode;
   embedded: boolean;
+  runtimeConnected: boolean;
   gameId: string | null;
   hostOrigin: string | null;
   bridgeActive: boolean;
@@ -72,7 +73,7 @@ export interface ChessBackendCallbacks {
 
 /**
  * Dependency-Inverted contract implemented independently by:
- * 1. `LiveChessBackendClient` (Online Real-Time Server + `@randseed/game-sdk@0.14.0`)
+ * 1. `LiveChessBackendClient` (Online Real-Time Server + `@randseed/game-sdk@0.16.6`)
  * 2. `MockChessBackendClient` (Isolated Local Static UI Mock — `VITE_BACKEND_MODE=mock` only)
  */
 export interface IChessBackendClient {
@@ -91,6 +92,7 @@ export interface IChessBackendClient {
   sendTableAction(tableId: string, action: ChessActionPayload): boolean;
   requestLeaderboard(sortBy: 'elo' | 'seasonScore'): void;
   requestHistory(limit?: number): void;
+  loadMatchReplay?(matchId: string): Promise<MatchHistoryRecord | null>;
 }
 
 export function createEmptyLobbySnapshot(): LobbySnapshot {

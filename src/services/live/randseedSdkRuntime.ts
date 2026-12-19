@@ -12,12 +12,20 @@ import {
   type GameRuntimeState,
   type JsonValue,
   type MatchReplayResult,
+  type RuntimeCapability,
   type RuntimeRoomSessionRefreshResult,
+  type SaveEnvelope,
+  type SaveProgressInput,
+  type SaveProgressResult,
+  type SaveSlotId,
+  type SaveSyncEvent,
 } from '@randseed/game-sdk';
 import { getAllLegalMovesUci } from '../../shared/chessEngine';
 import type { ChessActionPayload, ChessColor, RoomTableSnapshot } from '../../shared/types';
 import type { RandseedShellStatus } from '../contracts/chessBackendContract';
 import { soundEngine } from '../sound';
+
+export const RANDSEED_GAME_SDK_VERSION = '0.16.6' as const;
 
 let runtimeClientInstance: RuntimeClient | null = null;
 let runtimeAudioBound = false;
@@ -31,9 +39,14 @@ const TRUSTED_SHELL_ORIGINS = new Set([
   'https://test.randseed.org',
 ]);
 
-function resolveTrustedShellOrigin(): string | null {
-  const fromPlatform = getRandseedHostOrigin();
-  if (fromPlatform) return fromPlatform;
+export function resolveTrustedShellOrigin(): string | null {
+  try {
+    const fromPlatform = getRandseedHostOrigin();
+    if (fromPlatform) return fromPlatform;
+  } catch {
+    // Malformed metadata fails closed
+    return null;
+  }
 
   const fromBuildEnv =
     typeof import.meta.env !== 'undefined'
@@ -42,7 +55,10 @@ function resolveTrustedShellOrigin(): string | null {
   if (fromBuildEnv) {
     try {
       const parsed = new URL(fromBuildEnv);
-      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.origin === fromBuildEnv) {
+      if (
+        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        parsed.origin === fromBuildEnv
+      ) {
         return parsed.origin;
       }
     } catch {
@@ -76,7 +92,7 @@ function trySignalMarkReady(): void {
 }
 
 /**
- * Inspects canonical `@randseed/game-sdk@0.15.0` platform configuration.
+ * Inspects canonical `@randseed/game-sdk@0.16.6` platform configuration.
  * Never invents or substitutes a hardcoded fallback Game ID.
  */
 export function inspectRandseedPlatform(): RandseedShellStatus {
@@ -91,9 +107,10 @@ export function inspectRandseedPlatform(): RandseedShellStatus {
   const embedded = inIframe && Boolean(hostOrigin || gameId);
 
   return {
-    sdkVersion: '0.15.0',
+    sdkVersion: RANDSEED_GAME_SDK_VERSION,
     mode: 'live',
     embedded,
+    runtimeConnected: handshakeComplete,
     gameId,
     hostOrigin,
     bridgeActive: Boolean(embedded && gameId && hostOrigin),
@@ -106,12 +123,19 @@ function applyRuntimeAudioState(state: GameRuntimeState): void {
   }
 }
 
+export interface InitRandseedRuntimeCallbacks {
+  onConnected?: (state: GameRuntimeState, capabilities: RuntimeCapability[]) => void;
+  onSyncStatusChanged?: (event: SaveSyncEvent) => void;
+}
+
 /**
- * Connects `@randseed/game-sdk@0.15.0` `RuntimeClient` inside the Player Shell.
+ * Connects `@randseed/game-sdk@0.16.6` `RuntimeClient` inside the Player Shell.
  * Keeps `readinessMode: 'game'` and defers `markReady()` until `signalRandseedGameReady()`
  * confirms the first playable screen can accept input.
  */
-export function initRandseedRuntime(): RuntimeClient | null {
+export function initRandseedRuntime(
+  callbacks?: InitRandseedRuntimeCallbacks
+): RuntimeClient | null {
   if (typeof window === 'undefined' || window.parent === window) {
     return null;
   }
@@ -131,6 +155,10 @@ export function initRandseedRuntime(): RuntimeClient | null {
       });
       runtimeClientInstance = runtime;
 
+      if (callbacks?.onSyncStatusChanged) {
+        runtime.storage.onSyncStatusChanged(callbacks.onSyncStatusChanged);
+      }
+
       if (!runtimeAudioBound) {
         runtimeAudioBound = true;
         runtime.onStateChanged((nextState) => {
@@ -139,8 +167,10 @@ export function initRandseedRuntime(): RuntimeClient | null {
         void runtime
           .connect()
           .then((initialState) => {
+            if (runtimeClientInstance !== runtime) return;
             applyRuntimeAudioState(initialState);
             handshakeComplete = true;
+            callbacks?.onConnected?.(initialState, runtime.getCapabilities());
             trySignalMarkReady();
           })
           .catch(() => {
@@ -153,6 +183,39 @@ export function initRandseedRuntime(): RuntimeClient | null {
   }
 
   return runtimeClientInstance;
+}
+
+/**
+ * Cleanly disconnects the active `RuntimeClient` and resets lifecycle flags on teardown.
+ */
+export function disposeRandseedRuntime(): void {
+  if (runtimeClientInstance) {
+    try {
+      runtimeClientInstance.storage.onSyncStatusChanged(null);
+      runtimeClientInstance.onStateChanged(null);
+      runtimeClientInstance.disconnect();
+    } catch {
+      // Ignore teardown error outside host shell
+    }
+  }
+  runtimeClientInstance = null;
+  runtimeAudioBound = false;
+  handshakeComplete = false;
+  uiPlayableReady = false;
+  readySignaled = false;
+}
+
+export function getRandseedRuntimeCapabilities(): RuntimeCapability[] {
+  if (!runtimeClientInstance || !handshakeComplete) return [];
+  try {
+    return runtimeClientInstance.getCapabilities();
+  } catch {
+    return [];
+  }
+}
+
+export function hasRandseedCapability(capability: RuntimeCapability): boolean {
+  return getRandseedRuntimeCapabilities().includes(capability);
 }
 
 /**
@@ -176,7 +239,8 @@ export async function refreshRandseedRoomSession(): Promise<RuntimeRoomSessionRe
 }
 
 export async function requestRandseedFullscreen(): Promise<boolean> {
-  if (!runtimeClientInstance) return false;
+  if (!runtimeClientInstance || !handshakeComplete) return false;
+  if (!hasRandseedCapability('display.requestFullscreen')) return false;
   try {
     return await runtimeClientInstance.display.requestFullscreen();
   } catch {
@@ -186,12 +250,37 @@ export async function requestRandseedFullscreen(): Promise<boolean> {
 
 export async function setRandseedRuntimeMuted(muted: boolean): Promise<void> {
   soundEngine.setMuted(muted);
-  if (!runtimeClientInstance) return;
+  if (!runtimeClientInstance || !handshakeComplete) return;
+  if (!hasRandseedCapability('sound.setMuted')) return;
   try {
     await runtimeClientInstance.request('sound.setMuted', { muted });
   } catch {
     // Ignore outside Player Shell
   }
+}
+
+/**
+ * Reads cloud progress via `runtime.storage.getProgress` ONLY when the host explicitly
+ * advertises `storage.getProgress` (unavailable in Sandbox).
+ */
+export async function loadRandseedProgress<T extends JsonValue>(
+  slotId: SaveSlotId = 'auto'
+): Promise<SaveEnvelope<T> | null> {
+  if (!runtimeClientInstance || !handshakeComplete) return null;
+  if (!hasRandseedCapability('storage.getProgress')) return null;
+  return runtimeClientInstance.storage.getProgress<T>({ slotId });
+}
+
+/**
+ * Saves cloud progress via `runtime.storage.saveProgress` ONLY when the host explicitly
+ * advertises `storage.saveProgress` (unavailable in Sandbox).
+ */
+export async function saveRandseedProgress<T extends JsonValue>(
+  input: SaveProgressInput<T>
+): Promise<SaveProgressResult | null> {
+  if (!runtimeClientInstance || !handshakeComplete) return null;
+  if (!hasRandseedCapability('storage.saveProgress')) return null;
+  return runtimeClientInstance.storage.saveProgress<T>(input);
 }
 
 export async function queryRandseedArchiveHistory(
@@ -208,7 +297,9 @@ export async function queryRandseedArchiveHistory(
   });
 }
 
-export async function queryRandseedArchiveReplay(matchId: string): Promise<MatchReplayResult | null> {
+export async function queryRandseedArchiveReplay(
+  matchId: string
+): Promise<MatchReplayResult | null> {
   const gameId = getRandseedGameId();
   if (!gameId) return null;
   return fetchMatchReplay({
@@ -248,19 +339,24 @@ export function buildChessObservation(
       turn: table.turn,
       ply: table.history.length,
       lastMoveUci,
-      legalMovesUci: table.status === 'active' ? getAllLegalMovesUci(table.fen) : [],
+      legalMovesUci:
+        table.status === 'active' ? getAllLegalMovesUci(table.fen).slice(0, 80) : [],
       status: table.status,
       winner: table.winner,
       clocksMs: {
         w: table.clocks.whiteMs,
         b: table.clocks.blackMs,
       },
-      moveHistorySan: table.history.map((m) => m.san),
+      recentMovesSan: table.history.slice(-30).map((m) => m.san),
     },
     privateState: {
       playerId,
       seatColor,
-      isMyTurn: table.status === 'active' && seatColor !== null && table.turn === seatColor,
+      isMyTurn:
+        table.status === 'active' &&
+        table.countdownMs <= 0 &&
+        seatColor !== null &&
+        table.turn === seatColor,
       drawOfferedToMe:
         table.status === 'active' &&
         seatColor !== null &&
@@ -271,13 +367,14 @@ export function buildChessObservation(
 }
 
 /**
- * Creates `@randseed/game-sdk@0.15.0` `AgentGameBridge` ONLY when canonical
+ * Creates `@randseed/game-sdk@0.16.6` `AgentGameBridge` ONLY when canonical
  * platform `gameId` and trusted `hostOrigin` are present (fails closed otherwise).
  */
 export function createChessAgentBridge(params: {
   getTable: () => RoomTableSnapshot | null;
   getPlayerId: () => string;
   dispatchAction: (action: ChessActionPayload) => boolean;
+  onError?: (error: unknown) => void;
 }): AgentGameBridge | null {
   const status = inspectRandseedPlatform();
   if (!status.gameId || !status.hostOrigin) {
@@ -325,6 +422,7 @@ export function createChessAgentBridge(params: {
         after: buildChessObservation(params.getTable(), params.getPlayerId()),
       };
     },
+    onError: params.onError,
   };
 
   return new AgentGameBridge(status.gameId, status.hostOrigin, adapter);

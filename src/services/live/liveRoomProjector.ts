@@ -1,4 +1,4 @@
-import type { JsonValue, RoomSnapshot } from '@randseed/game-sdk';
+import type { JsonValue, RoomPlayer, RoomSnapshot } from '@randseed/game-sdk';
 import { DEFAULT_STARTING_ELO, getLeagueTierInfo, hydratePlayerProfile } from '../../shared/league';
 import {
   TIME_CONTROLS,
@@ -6,6 +6,7 @@ import {
   type ChessColor,
   type GameStatus,
   type MoveRecord,
+  type OnlinePlayerSummary,
   type PlayerProfile,
   type RoomMode,
   type RoomTableSnapshot,
@@ -14,19 +15,26 @@ import {
 } from '../../shared/types';
 import type { AuthoritativeWireState } from './randseedRoomAdapter';
 
-function parseSeat(raw: JsonValue | undefined, fallbackId: string): TableSeat {
-  const obj = raw && typeof raw === 'object' && !Array.isArray(raw)
-    ? (raw as Record<string, JsonValue>)
-    : {};
+function parseSeat(
+  raw: JsonValue | undefined,
+  fallbackId: string,
+  rosterById: Map<string, RoomPlayer>
+): TableSeat {
+  const obj =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, JsonValue>)
+      : {};
   const playerId = typeof obj.playerId === 'string' && obj.playerId ? obj.playerId : fallbackId;
-  const elo = typeof obj.elo === 'number' && Number.isFinite(obj.elo) ? obj.elo : DEFAULT_STARTING_ELO;
+  const rosterEntry = rosterById.get(playerId);
+  const elo =
+    typeof obj.elo === 'number' && Number.isFinite(obj.elo) ? obj.elo : DEFAULT_STARTING_ELO;
   const tier = getLeagueTierInfo(elo);
+  const rosterName = rosterEntry?.displayName?.trim();
+  const wireName = typeof obj.displayName === 'string' ? obj.displayName.trim() : '';
+
   return {
     playerId,
-    displayName:
-      typeof obj.displayName === 'string' && obj.displayName
-        ? obj.displayName
-        : `Player ${playerId.slice(-4).toUpperCase()}`,
+    displayName: rosterName || wireName || `Player ${playerId.slice(-4).toUpperCase()}`,
     kind: obj.kind === 'bot' ? 'bot' : 'human',
     elo,
     level: typeof obj.level === 'number' ? obj.level : tier.level,
@@ -58,7 +66,9 @@ function parseHistory(raw: JsonValue | undefined): MoveRecord[] {
       to: m.to,
       color: m.color === 'b' ? 'b' : 'w',
       piece: typeof m.piece === 'string' ? (m.piece as MoveRecord['piece']) : 'p',
-      ...(typeof m.captured === 'string' ? { captured: m.captured as MoveRecord['captured'] } : {}),
+      ...(typeof m.captured === 'string'
+        ? { captured: m.captured as MoveRecord['captured'] }
+        : {}),
       ...(typeof m.promotion === 'string'
         ? { promotion: m.promotion as MoveRecord['promotion'] }
         : {}),
@@ -71,6 +81,43 @@ function parseHistory(raw: JsonValue | undefined): MoveRecord[] {
 }
 
 /**
+ * Maps trusted public `RoomPlayer[]` roster entries into `OnlinePlayerSummary[]`.
+ * Never uses `isGameCreator` as an authorization grant.
+ */
+export function projectRoomPlayersToOnlineSummaries(
+  players: RoomPlayer[],
+  table: RoomTableSnapshot | null
+): OnlinePlayerSummary[] {
+  return players.map((player) => {
+    const seat =
+      table?.seats.w.playerId === player.playerId
+        ? table.seats.w
+        : table?.seats.b.playerId === player.playerId
+          ? table.seats.b
+          : null;
+    const elo = seat?.elo ?? DEFAULT_STARTING_ELO;
+    const tier = getLeagueTierInfo(elo);
+    return {
+      playerId: player.playerId,
+      displayName:
+        player.displayName?.trim() ||
+        seat?.displayName ||
+        `Player ${player.playerId.slice(-4).toUpperCase()}`,
+      elo,
+      level: seat?.level ?? tier.level,
+      titleCode: seat?.titleCode ?? tier.titleCode,
+      wins: 0,
+      draws: 0,
+      losses: 0,
+      winRate: 0,
+      seasonScore: 0,
+      connectedAt: player.joinedAt,
+      inMatch: Boolean(seat && table?.status === 'active'),
+    };
+  });
+}
+
+/**
  * Pure projection from `@randseed/game-sdk` `RoomSnapshot` + validated `AuthoritativeWireState`
  * into the UI `RoomTableSnapshot` so rendering and `RoomClient.sendAction()` always share
  * one single authoritative snapshot stream.
@@ -79,14 +126,21 @@ export function projectRoomSnapshotToTable(
   wire: AuthoritativeWireState,
   snapshot: RoomSnapshot,
   roomId: string,
-  playerId: string
+  playerId: string,
+  roomPlayers?: RoomPlayer[]
 ): { table: RoomTableSnapshot; role: 'player' | 'spectator'; profile: PlayerProfile | null } {
+  const effectiveRoster = roomPlayers ?? snapshot.players ?? [];
+  const rosterById = new Map<string, RoomPlayer>();
+  for (const player of effectiveRoster) {
+    rosterById.set(player.playerId, player);
+  }
+
   const rawSeats =
     wire.seats && typeof wire.seats === 'object' && !Array.isArray(wire.seats)
       ? (wire.seats as Record<string, JsonValue>)
       : {};
-  const whiteSeat = parseSeat(rawSeats.w, 'white');
-  const blackSeat = parseSeat(rawSeats.b, 'black');
+  const whiteSeat = parseSeat(rawSeats.w, 'white', rosterById);
+  const blackSeat = parseSeat(rawSeats.b, 'black', rosterById);
 
   const timeControlId: TimeControlId =
     typeof wire.timeControlId === 'string' && wire.timeControlId in TIME_CONTROLS
@@ -112,7 +166,8 @@ export function projectRoomSnapshotToTable(
     wire.botLevel === 'novice' || wire.botLevel === 'club' || wire.botLevel === 'tactician'
       ? wire.botLevel
       : null;
-  const winner: ChessColor | null = wire.winner === 'w' || wire.winner === 'b' ? wire.winner : null;
+  const winner: ChessColor | null =
+    wire.winner === 'w' || wire.winner === 'b' ? wire.winner : null;
   const drawOfferBy: ChessColor | null =
     wire.drawOfferBy === 'w' || wire.drawOfferBy === 'b' ? wire.drawOfferBy : null;
   const rematchVotes = Array.isArray(wire.rematchVotes)
@@ -143,7 +198,7 @@ export function projectRoomSnapshotToTable(
     rematchVotes,
     rematchTableId: null,
     allowSpectators: true,
-    spectatorCount: Math.max(0, (snapshot.players?.length ?? 0) - 2),
+    spectatorCount: Math.max(0, effectiveRoster.length - 2),
     countdownMs:
       typeof wire.countdownRemainingSec === 'number'
         ? Math.max(0, Math.round(wire.countdownRemainingSec * 1000))

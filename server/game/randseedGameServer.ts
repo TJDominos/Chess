@@ -362,7 +362,7 @@ export function createRandseedChessGameServer(
           plyCount: state.history.length,
           rated: state.rated,
           finalFen: state.fen,
-          completedAtMs: Date.now(),
+          completedAtMs: ctx.serverTimeMs ?? Date.now(),
           white: {
             playerId: state.seats.w.playerId,
             kind: state.seats.w.kind,

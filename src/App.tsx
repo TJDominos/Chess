@@ -289,6 +289,16 @@ export default function App() {
     setOrientation(record.black.playerId === client.playerId ? 'b' : 'w');
     setNav('history');
     setMobileDrawer('board');
+
+    if (record.moves.length === 0 && record.plyCount > 0) {
+      void client.loadMatchReplay(record.tableId).then((hydrated) => {
+        if (!hydrated) return;
+        setReplayRecord((current) =>
+          current && current.tableId === hydrated.tableId ? hydrated : current
+        );
+        setReplayPly(hydrated.moves.length);
+      });
+    }
   };
 
   const handleConfirmReturnToPlay = () => {
@@ -487,7 +497,7 @@ export default function App() {
     <div className="h-[100dvh] w-full overflow-hidden flex flex-col bg-[#E7DFD2] text-[#1F1A17] relative">
       {/* Full-Height Centered Arena: Nav Rail Docked Right Next to Board + Right Lobby Panel */}
       <main className="flex-1 min-h-0 overflow-hidden bg-[#E7DFD2] p-3 sm:p-4 relative flex items-center justify-center">
-        {!client.connected && (
+        {client.roomTransitioning && (
           <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-[#FDFBF7] border border-[#D8CEBD] shadow-sm rounded-lg px-3 py-1.5 text-xs font-medium text-[#665C52]">
             {t.common.connecting}
           </div>

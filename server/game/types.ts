@@ -48,9 +48,7 @@ export interface RandseedTickContext extends TickContext<ChessActionPayload> {
   skipInlineBotMove?: boolean;
 }
 
-export type RandseedGameManifest = GameManifest & {
-  guardedHumanActions?: string[];
-};
+export type RandseedGameManifest = GameManifest;
 export type RandseedActionResult = GameActionResult;
 export type RandseedResultUnit = GameResultEvent;
 export type RandseedGameResult = GameResult;

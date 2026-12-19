@@ -109,9 +109,10 @@ export class MockChessBackendClient implements IChessBackendClient {
       pendingActionId: null,
       roomTransitioning: false,
       shellStatus: {
-        sdkVersion: '0.15.0',
+        sdkVersion: '0.16.6',
         mode: 'mock',
         embedded: false,
+        runtimeConnected: false,
         gameId: null,
         hostOrigin: null,
         bridgeActive: false,

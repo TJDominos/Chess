@@ -1,5 +1,20 @@
+import type { JsonValue } from '@randseed/game-sdk';
 import { buildJoinSeatActionGuard, buildMoveActionGuard } from '../../shared/actionGuard';
-import type { ChessColor, RoomTableSnapshot } from '../../shared/types';
+import { DEFAULT_STARTING_ELO, hydratePlayerProfile } from '../../shared/league';
+import type {
+  ChessActionPayload,
+  ChessColor,
+  MatchHistoryRecord,
+  PlayerProfile,
+  RoomTableSnapshot,
+} from '../../shared/types';
+import {
+  createEmptyLobbySnapshot,
+  type AgentRecordingFrame,
+  type ChessBackendState,
+  type RandseedShellStatus,
+} from '../contracts/chessBackendContract';
+import { soundEngine } from '../sound';
 
 const LIVE_PLAYER_ID_KEY = 'chess_pro_live_player_id_v1';
 const LIVE_PLAYER_NAME_KEY = 'chess_pro_live_player_name_v1';
@@ -35,6 +50,114 @@ export function saveLiveDisplayName(name: string): void {
     localStorage.setItem(LIVE_PLAYER_NAME_KEY, name);
   } catch {
     // Storage unavailable in restricted iframe sandbox
+  }
+}
+
+export function buildInitialLiveProfile(): PlayerProfile {
+  return hydratePlayerProfile({
+    playerId: '',
+    displayName: getSavedLiveDisplayName() ?? 'Chess Player',
+    elo: DEFAULT_STARTING_ELO,
+    peakElo: DEFAULT_STARTING_ELO,
+    seasonScore: 0,
+    wins: 0,
+    draws: 0,
+    losses: 0,
+    currentStreak: 0,
+    bestStreak: 0,
+    ratedGamesCount: 0,
+    updatedAt: Date.now(),
+  });
+}
+
+export function createInitialLiveBackendState(
+  shellStatus: RandseedShellStatus
+): ChessBackendState {
+  return {
+    mode: 'live',
+    playerId: '',
+    connected: false,
+    connectionError: null,
+    profile: buildInitialLiveProfile(),
+    lobby: createEmptyLobbySnapshot(),
+    leaderboard: [],
+    history: [],
+    activeTable: null,
+    activeRole: 'player',
+    actionPending: false,
+    pendingActionId: null,
+    roomTransitioning: false,
+    shellStatus,
+    roomSdkStatus: 'idle',
+    recordedFrames: [],
+  };
+}
+
+export function appendRecordedMoveFrame(
+  frames: AgentRecordingFrame[],
+  fenBefore: string,
+  uci: string
+): AgentRecordingFrame[] {
+  return [
+    ...frames.slice(-199),
+    {
+      sequence: frames.length + 1,
+      fenBefore,
+      uci,
+      recordedAt: Date.now(),
+    },
+  ];
+}
+
+export function serializeActionForBridge(action: ChessActionPayload): JsonValue {
+  const payload: Record<string, JsonValue> = { type: action.type };
+  if (action.uci) payload.uci = action.uci;
+  if (action.seat) payload.seat = action.seat;
+  return payload;
+}
+
+export function formatActionRejectionNotice(code?: string): string | null {
+  const normalized = code ?? 'INVALID_ACTION';
+  if (normalized === 'BOT_DECLINED_DRAW') {
+    return 'Bot declined the draw offer.';
+  }
+  if (normalized === 'ACTION_PRECONDITION_FAILED') {
+    return 'Board state changed — please confirm your move on the latest position.';
+  }
+  if (normalized === 'NOT_YOUR_TURN' || normalized === 'MATCH_STARTING') {
+    return null;
+  }
+  return `Action rejected: ${normalized.toLowerCase().replace(/_/g, ' ')}`;
+}
+
+export function mergeHydratedHistory(
+  existing: MatchHistoryRecord[],
+  incoming: MatchHistoryRecord[]
+): MatchHistoryRecord[] {
+  const hydratedById = new Map(
+    existing.filter((item) => item.moves.length > 0).map((item) => [item.tableId, item])
+  );
+  return incoming.map((item) => hydratedById.get(item.tableId) ?? item);
+}
+
+export function playTableMoveSound(
+  prev: RoomTableSnapshot | null,
+  next: RoomTableSnapshot
+): void {
+  if (!prev || prev.tableId !== next.tableId) return;
+  if (next.history.length > prev.history.length) {
+    const lastMove = next.history[next.history.length - 1];
+    if (next.status !== 'active') {
+      soundEngine.playGameOver();
+    } else if (lastMove.san.includes('+') || lastMove.san.includes('#')) {
+      soundEngine.playCheck();
+    } else if (lastMove.captured) {
+      soundEngine.playCapture();
+    } else {
+      soundEngine.playMove();
+    }
+  } else if (prev.status === 'active' && next.status !== 'active') {
+    soundEngine.playGameOver();
   }
 }
 
