@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Shuffle } from 'lucide-react';
+import { Clock, Play, Shuffle } from 'lucide-react';
 import {
   TIME_CONTROLS,
   type BotLevel,
@@ -7,9 +7,20 @@ import {
   type TimeControlId,
 } from '../shared/types';
 import { formatTimeControlHuman, type TranslationDict } from '../i18n/translations';
+import {
+  QUICK_CLOCK_OPTIONS,
+  QUICK_OPPONENT_STEPS,
+  QUICK_SIDE_OPTIONS,
+  clockToOptionIndex,
+  formatCompactClockToken,
+  opponentToStepIndex,
+  sideToOptionIndex,
+  stepIndexToOpponent,
+  type QuickOpponentId,
+} from '../utils/quickMatchOptions';
 import { ChessPieceSvg } from './ChessPieceSvg';
 
-export type QuickOpponentId = 'novice' | 'club' | 'tactician';
+export type { QuickOpponentId };
 
 interface QuickMatchDockProps {
   t: TranslationDict;
@@ -29,29 +40,35 @@ interface QuickMatchDockProps {
   onToggleMoveGuides: () => void;
   showThreatAlerts: boolean;
   onToggleThreatAlerts: () => void;
+  highlighted?: boolean;
+  onInteract?: () => void;
 }
 
-const PLAY_QUICK_CLOCKS: TimeControlId[] = ['5+0', '10+0', 'unlimited'];
-
-const DIFFICULTY_STYLES: Record<
+const DIFFICULTY_ACCENTS: Record<
   QuickOpponentId,
-  { active: string; inactive: string; ring: string }
+  { text: string; fill: string; border: string }
 > = {
   novice: {
-    active: 'border-[#1E6A5E] bg-[#267D6F] text-[#FDFBF7] shadow-xs',
-    inactive: 'border-[#A7D3CB] bg-[#E2F3EF] text-[#1A5A50] hover:bg-[#D2ECE6]',
-    ring: 'focus-visible:ring-[#267D6F]/45',
+    text: 'text-[#1E6A5E]',
+    fill: 'bg-[#267D6F]',
+    border: 'border-[#267D6F]',
   },
   club: {
-    active: 'border-[#9A5B12] bg-[#C87A19] text-[#FDFBF7] shadow-xs',
-    inactive: 'border-[#E3C28D] bg-[#FBF0DA] text-[#854D0C] hover:bg-[#F5E3C2]',
-    ring: 'focus-visible:ring-[#C87A19]/45',
+    text: 'text-[#A6600F]',
+    fill: 'bg-[#C87A19]',
+    border: 'border-[#C87A19]',
   },
   tactician: {
-    active: 'border-[#7E1F23] bg-[#A82C31] text-[#FDFBF7] shadow-xs',
-    inactive: 'border-[#DFB3B5] bg-[#F9E6E7] text-[#7E1F23] hover:bg-[#F2D5D7]',
-    ring: 'focus-visible:ring-[#A82C31]/45',
+    text: 'text-[#9A252A]',
+    fill: 'bg-[#A82C31]',
+    border: 'border-[#A82C31]',
   },
+};
+
+const SIDE_THUMB_STYLES: Record<SidePreference, string> = {
+  white: 'bg-white border border-[#1F1A17]/25 shadow-sm',
+  black: 'bg-[#1C1412] border border-[#C89F3C]/75 shadow-sm',
+  random: 'bg-[#D4A63B] border border-[#9E7820]/70 shadow-sm',
 };
 
 export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
@@ -67,8 +84,24 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
   onToggleMoveGuides,
   showThreatAlerts,
   onToggleThreatAlerts,
+  highlighted = false,
+  onInteract,
 }) => {
+  const stepIdx = opponentToStepIndex(selectedOpponent);
+  const stepPct = stepIdx * 50;
+  const activeAccent = DIFFICULTY_ACCENTS[selectedOpponent];
+
+  const sideIdx = sideToOptionIndex(selectedSide);
+  const clockIdx = clockToOptionIndex(selectedClock);
+
+  const difficultyLabels: Record<QuickOpponentId, string> = {
+    novice: t.playPanel.novice,
+    club: t.playPanel.club,
+    tactician: t.playPanel.tactician,
+  };
+
   const handlePlay = () => {
+    onInteract?.();
     onStartMatch({
       botLevel: selectedOpponent,
       timeControlId: selectedClock,
@@ -78,167 +111,246 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
   };
 
   return (
-    <div className="w-full shrink-0 bg-[#FDFBF7] border border-[#D8CEBD] rounded-xl shadow-[0_6px_18px_rgba(30,21,19,0.08)] overflow-hidden">
-      {/* Band 1: Full-Width Proportional Zones (Difficulty > Side > Time, Balanced Play CTA, Zero Empty Gaps) */}
-      <div className="px-2.5 py-2 sm:px-3">
-        <div className="w-full flex flex-wrap lg:flex-nowrap items-center gap-1.5">
-          {/* Zone 1: Difficulty Selector (Largest button share among selectors) */}
-          <div className="flex-[3.1] min-w-[184px] grid grid-cols-3 gap-1">
-            {(
-              [
-                { id: 'novice', label: t.playPanel.novice },
-                { id: 'club', label: t.playPanel.club },
-                { id: 'tactician', label: t.playPanel.tactician },
-              ] as const
-            ).map((opt) => {
-              const palette = DIFFICULTY_STYLES[opt.id];
-              const isActive = selectedOpponent === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onSelectOpponent(opt.id)}
-                  aria-pressed={isActive}
-                  className={`h-8 px-1.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 ${palette.ring} ${
-                    isActive ? palette.active : palette.inactive
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Zone 2: White / Black / Auto Side Selector (Fills zone evenly, full labels visible) */}
-          <div
-            className="flex-[2.45] min-w-[164px] flex items-center gap-1 lg:pl-2 lg:border-l lg:border-[#E2D8C7]"
-            role="group"
-            aria-label={t.modal.side}
-          >
-            <button
-              type="button"
-              onClick={() => onSelectSide('white')}
-              title={t.common.white}
-              aria-pressed={selectedSide === 'white'}
-              className={`flex-1 min-w-[60px] h-8 px-1.5 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C89F3C]/50 ${
-                selectedSide === 'white'
-                  ? 'border-[#1F1A17] bg-[#FFFFFF] text-[#1F1A17] ring-2 ring-[#C89F3C]/55 shadow-xs'
-                  : 'border-[#CFC5B4] bg-[#FFFFFF] text-[#3E352D] hover:bg-[#F7F3EA]'
-              }`}
-            >
-              <span className="w-3.5 h-3.5 inline-block shrink-0">
-                <ChessPieceSvg type="k" color="w" />
-              </span>
-              <span>{t.common.white}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSelectSide('black')}
-              title={t.common.black}
-              aria-pressed={selectedSide === 'black'}
-              className={`flex-1 min-w-[60px] h-8 px-1.5 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C89F3C]/50 ${
-                selectedSide === 'black'
-                  ? 'border-[#140E0C] bg-[#1C1412] text-[#FBF4E4] ring-2 ring-[#C89F3C]/75 shadow-xs'
-                  : 'border-[#433732] bg-[#3B312C] text-[#EAE2D6] hover:bg-[#2A221F]'
-              }`}
-            >
-              <span className="w-3.5 h-3.5 inline-block shrink-0">
-                <ChessPieceSvg type="k" color="b" />
-              </span>
-              <span>{t.common.black}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSelectSide('random')}
-              title={t.common.auto}
-              aria-pressed={selectedSide === 'random'}
-              className={`w-8 h-8 shrink-0 rounded-lg border text-[11px] font-semibold flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C89F3C]/50 ${
-                selectedSide === 'random'
-                  ? 'border-[#A67F24] bg-[#D4A63B] text-[#1E1513] shadow-xs'
-                  : 'border-[#D6C39E] bg-[#EFE4CC] text-[#6A573B] hover:bg-[#E7D8B8]'
-              }`}
-            >
-              <Shuffle className="w-3.5 h-3.5 shrink-0" />
-            </button>
-          </div>
-
-          {/* Zone 3 (Time Controls) + Zone 4 (Balanced Play CTA) */}
-          <div className="flex-[3.7] min-w-[252px] flex items-center gap-1.5 lg:pl-2 lg:border-l lg:border-[#E2D8C7]">
-            <div className="flex-[2.4] flex items-center gap-1 min-w-0">
-              {PLAY_QUICK_CLOCKS.map((tcId) => {
-                const tc = TIME_CONTROLS[tcId];
-                const isUnlimited = tcId === 'unlimited';
+    <div
+      data-highlighted={highlighted ? 'true' : 'false'}
+      onPointerDown={() => {
+        if (highlighted) onInteract?.();
+      }}
+      className={`w-full shrink-0 rounded-2xl overflow-hidden transition-all duration-300 ${
+        highlighted
+          ? 'bg-[#FFFDF8] border-2 border-[#216342] ring-4 ring-[#D8B048]/45 shadow-[0_0_28px_rgba(216,176,72,0.45),0_10px_24px_rgba(33,99,66,0.22)] -translate-y-0.5'
+          : 'bg-[#FDFBF7] border border-[#D8CEBD] shadow-[0_6px_18px_rgba(30,21,19,0.08)]'
+      }`}
+    >
+      {/* Band 1: Tactile Match Controls — Distinct UI Metaphors per Control Group */}
+      <div className="px-2.5 py-1.5 sm:px-3 flex flex-col md:flex-row md:items-center gap-1.5 md:gap-2.5">
+        {/* Top Row on Narrow Mobile / Left Half on Medium+Desktop: Difficulty Slider + Side Disc Switch */}
+        <div className="flex items-center gap-2 md:flex-[1.35] min-w-0">
+          {/* 1. Difficulty Stepped Range Slider (滑条 + 滑块) */}
+          <div className="flex-1 min-w-[116px] flex flex-col gap-0.5">
+            <div className="flex items-center justify-between px-0.5">
+              {QUICK_OPPONENT_STEPS.map((id) => {
+                const isActive = selectedOpponent === id;
                 return (
                   <button
-                    key={tcId}
+                    key={id}
                     type="button"
-                    onClick={() => onSelectClock(tcId)}
-                    className={`${
-                      isUnlimited ? 'flex-[1.55] min-w-[64px]' : 'flex-1 min-w-[44px]'
-                    } h-8 px-1.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E6F4E]/40 ${
-                      selectedClock === tcId
-                        ? 'border-[#2E6F4E] bg-[#2E6F4E]/14 text-[#1F1A17]'
-                        : 'border-[#D8CEBD] bg-[#F4EDE1]/55 text-[#5B5248] hover:text-[#1F1A17] hover:bg-white'
+                    onClick={() => onSelectOpponent(id)}
+                    aria-pressed={isActive}
+                    className={`text-[11px] leading-none py-0.5 px-1 rounded transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6D271C]/35 ${
+                      isActive
+                        ? `font-bold ${DIFFICULTY_ACCENTS[id].text}`
+                        : 'font-medium text-[#7D7267] hover:text-[#1F1A17]'
                     }`}
                   >
-                    {formatTimeControlHuman(tc.initialMs, tc.incrementMs, t)}
+                    {difficultyLabels[id]}
                   </button>
                 );
               })}
             </div>
 
-            <button
-              type="button"
-              onClick={handlePlay}
-              className="shrink-0 min-w-[78px] h-8 px-3 rounded-lg bg-[#216342] hover:bg-[#184D32] text-[#FDFBF7] text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-[#216342]/50"
-            >
-              <Play className="w-3.5 h-3.5 fill-current shrink-0" />
-              <span>{t.playPanel.startPlayBtn}</span>
-            </button>
+            <div className="relative h-5 flex items-center px-2">
+              {/* Recessed Track */}
+              <div className="w-full h-1.5 rounded-full bg-[#E5DCCD] relative overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-200 ease-out ${activeAccent.fill}`}
+                  style={{ width: `${Math.max(8, stepPct)}%` }}
+                />
+              </div>
+
+              {/* 3 Stop Detents */}
+              <div
+                className="absolute inset-x-2 flex items-center justify-between pointer-events-none"
+                aria-hidden="true"
+              >
+                {QUICK_OPPONENT_STEPS.map((id, idx) => (
+                  <span
+                    key={id}
+                    className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                      idx <= stepIdx ? 'bg-white/90' : 'bg-[#C4B8A5]'
+                    }`}
+                  />
+                ))}
+              </div>
+
+              {/* Tactile Sliding Thumb */}
+              <span
+                aria-hidden="true"
+                className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-white border-2 shadow-[0_2px_6px_rgba(30,21,19,0.22)] pointer-events-none transition-all duration-200 ease-out ${activeAccent.border}`}
+                style={{ left: `calc(8px + (100% - 16px) * ${stepIdx / 2})` }}
+              />
+
+              {/* Native Accessible Range Input (Supports Drag, Touch Scrub & Keyboard Arrows) */}
+              <input
+                type="range"
+                min={0}
+                max={2}
+                step={1}
+                value={stepIdx}
+                aria-label={t.playPanel.opponentLabel}
+                aria-valuetext={difficultyLabels[selectedOpponent]}
+                onChange={(e) => onSelectOpponent(stepIndexToOpponent(Number(e.target.value)))}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer m-0"
+              />
+            </div>
           </div>
+
+          <div className="hidden md:block w-px h-7 bg-[#E2D8C7] shrink-0" aria-hidden="true" />
+
+          {/* 2. Side Icon-Only Sliding Disc Switch (棋子滑动圆盘开关) */}
+          <div
+            role="group"
+            aria-label={t.modal.side}
+            className="relative w-[108px] h-8 sm:h-9 shrink-0 rounded-full bg-[#ECE3D4] border border-[#D4C7B4] p-0.5 grid grid-cols-3 items-center"
+          >
+            {/* Animated Sliding Disc */}
+            <span
+              aria-hidden="true"
+              className={`absolute top-0.5 left-0.5 bottom-0.5 w-[34px] rounded-full transition-transform duration-200 ease-out pointer-events-none ${SIDE_THUMB_STYLES[selectedSide]}`}
+              style={{ transform: `translateX(${sideIdx * 34}px)` }}
+            />
+
+            {QUICK_SIDE_OPTIONS.map((sideOpt) => {
+              const active = selectedSide === sideOpt;
+              const label =
+                sideOpt === 'white'
+                  ? t.common.white
+                  : sideOpt === 'black'
+                    ? t.common.black
+                    : t.common.auto;
+              return (
+                <button
+                  key={sideOpt}
+                  type="button"
+                  onClick={() => onSelectSide(sideOpt)}
+                  aria-label={label}
+                  title={label}
+                  aria-pressed={active}
+                  className="relative z-10 h-full w-full rounded-full flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C89F3C]/60"
+                >
+                  {sideOpt === 'random' ? (
+                    <Shuffle
+                      className={`w-3.5 h-3.5 transition-colors ${
+                        active ? 'text-[#1E1513]' : 'text-[#6A573B] hover:text-[#1E1513]'
+                      }`}
+                    />
+                  ) : (
+                    <span className="w-4 h-4 inline-flex items-center justify-center">
+                      <ChessPieceSvg type="k" color={sideOpt === 'white' ? 'w' : 'b'} />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="hidden md:block w-px h-7 bg-[#E2D8C7] shrink-0" aria-hidden="true" />
+
+        {/* Bottom Row on Narrow Mobile / Right Half on Medium+Desktop: Segmented Clock Rail + Dominant Play CTA */}
+        <div className="flex items-center gap-2 md:flex-1 min-w-0">
+          {/* 3. Clock Recessed Sliding Segmented Rail (时钟刻度分段滑块) */}
+          <div className="flex items-center gap-1.5 flex-[1.25] min-w-0">
+            <Clock className="w-3.5 h-3.5 text-[#786D62] shrink-0 hidden sm:block" aria-hidden="true" />
+            <div
+              role="group"
+              aria-label={t.playPanel.timeLabel}
+              className="relative flex-1 min-w-[108px] h-8 sm:h-9 rounded-xl bg-[#EFE7DA] border border-[#DBD0BE] p-0.5 grid grid-cols-3 items-center"
+            >
+              {/* Animated Sliding White Pill */}
+              <span
+                aria-hidden="true"
+                className="absolute top-0.5 left-0.5 bottom-0.5 w-[calc((100%-4px)/3)] rounded-[9px] bg-white border border-[#D4C7B4]/75 shadow-xs transition-transform duration-200 ease-out pointer-events-none"
+                style={{ transform: `translateX(${clockIdx * 100}%)` }}
+              />
+
+              {QUICK_CLOCK_OPTIONS.map((tcId) => {
+                const tc = TIME_CONTROLS[tcId];
+                const fullLabel = formatTimeControlHuman(tc.initialMs, tc.incrementMs, t);
+                const compactLabel = formatCompactClockToken(tcId);
+                const active = selectedClock === tcId;
+                return (
+                  <button
+                    key={tcId}
+                    type="button"
+                    onClick={() => onSelectClock(tcId)}
+                    aria-label={fullLabel}
+                    title={fullLabel}
+                    aria-pressed={active}
+                    className={`relative z-10 h-full px-1 rounded-[9px] text-xs tabular-nums transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E6F4E]/45 ${
+                      active ? 'font-bold text-[#1F1A17]' : 'font-medium text-[#6B6055] hover:text-[#1F1A17]'
+                    }`}
+                  >
+                    {compactLabel}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 4. Dominant Elevated Emerald Play CTA (唯一实心主按钮) */}
+          <button
+            type="button"
+            data-testid="quick-match-play-btn"
+            onClick={handlePlay}
+            className="flex-1 md:flex-none md:min-w-[88px] h-8 sm:h-9 px-3 sm:px-3.5 rounded-xl bg-[#216342] hover:bg-[#184D32] active:scale-[0.98] text-[#FDFBF7] text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-all shadow-[0_3px_10px_rgba(33,99,66,0.25)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#216342]/50"
+          >
+            <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+            <span>{t.playPanel.startPlayBtn}</span>
+          </button>
         </div>
       </div>
 
-      {/* Band 2: Compact Beginner Assist Strip (Recessed Warm Linen Footer) */}
-      <div className="px-2.5 py-1.5 sm:px-3 bg-[#F4EDE1] border-t border-[#E0D5C3] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 min-w-0 flex-1">
-          <span className="hidden sm:inline text-[11px] font-bold text-[#4A4038] whitespace-nowrap mr-0.5">
-            {t.assist.title}
-          </span>
+      {/* Band 2: Tactile Rocker Toggle Switches for Beginner Assist (拨动开关条) */}
+      <div className="px-2.5 sm:px-3 py-1 sm:py-1.5 bg-[#F4EDE1] border-t border-[#E0D5C3] flex items-center justify-between gap-2">
+        <span className="hidden sm:inline text-[11px] font-semibold text-[#5B5248] whitespace-nowrap">
+          {t.assist.title}
+        </span>
 
+        <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-4 w-full sm:w-auto">
           <button
             type="button"
-            onClick={onToggleMoveGuides}
+            role="switch"
+            aria-checked={showMoveGuides}
             title={t.assist.moveGuidesTip}
-            aria-pressed={showMoveGuides}
-            className={`h-6.5 px-2 rounded-md border text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
-              showMoveGuides
-                ? 'border-[#2E6F4E] bg-[#2E6F4E]/12 text-[#1F1A17]'
-                : 'border-[#D8CEBD] bg-[#FDFBF7] text-[#665C52]'
-            }`}
+            onClick={onToggleMoveGuides}
+            className="flex items-center gap-2 py-0.5 text-[11px] font-semibold text-[#3A322C] hover:text-[#1F1A17] whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E6F4E]/40 rounded"
           >
-            <span className="truncate">{t.assist.moveGuides}</span>
-            <span className={`font-bold ${showMoveGuides ? 'text-[#2E6F4E]' : 'text-[#8C8176]'}`}>
-              {showMoveGuides ? 'ON' : 'OFF'}
+            <span>{t.assist.moveGuides}</span>
+            <span
+              aria-hidden="true"
+              className={`w-8 h-[18px] rounded-full p-0.5 flex items-center transition-colors duration-200 ${
+                showMoveGuides ? 'bg-[#2E6F4E]' : 'bg-[#C9BEB0]'
+              }`}
+            >
+              <span
+                className={`w-3.5 h-3.5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                  showMoveGuides ? 'translate-x-3.5' : 'translate-x-0'
+                }`}
+              />
             </span>
           </button>
 
           <button
             type="button"
-            onClick={onToggleThreatAlerts}
+            role="switch"
+            aria-checked={showThreatAlerts}
             title={t.assist.threatAlertsTip}
-            aria-pressed={showThreatAlerts}
-            className={`h-6.5 px-2 rounded-md border text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
-              showThreatAlerts
-                ? 'border-[#B83A32]/70 bg-[#B83A32]/10 text-[#1F1A17]'
-                : 'border-[#D8CEBD] bg-[#FDFBF7] text-[#665C52]'
-            }`}
+            onClick={onToggleThreatAlerts}
+            className="flex items-center gap-2 py-0.5 text-[11px] font-semibold text-[#3A322C] hover:text-[#1F1A17] whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B83A32]/40 rounded"
           >
-            <span className="truncate">{t.assist.threatAlerts}</span>
-            <span className={`font-bold ${showThreatAlerts ? 'text-[#B83A32]' : 'text-[#8C8176]'}`}>
-              {showThreatAlerts ? 'ON' : 'OFF'}
+            <span>{t.assist.threatAlerts}</span>
+            <span
+              aria-hidden="true"
+              className={`w-8 h-[18px] rounded-full p-0.5 flex items-center transition-colors duration-200 ${
+                showThreatAlerts ? 'bg-[#B83A32]' : 'bg-[#C9BEB0]'
+              }`}
+            >
+              <span
+                className={`w-3.5 h-3.5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                  showThreatAlerts ? 'translate-x-3.5' : 'translate-x-0'
+                }`}
+              />
             </span>
           </button>
         </div>

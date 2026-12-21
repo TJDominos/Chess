@@ -390,6 +390,9 @@ export class RandseedRoomSessionAdapter {
     if (action.seat) {
       payload.seat = action.seat;
     }
+    if (action.sortBy) {
+      payload.sortBy = action.sortBy;
+    }
     if (actionGuard) {
       payload.actionGuard = actionGuard;
     }

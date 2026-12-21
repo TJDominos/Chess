@@ -14,12 +14,13 @@ import type {
   ChessColor,
   GameStatus,
   MoveRecord,
+  RatingDeltaSummary,
   RoomMode,
   SidePreference,
   TableSeat,
   TimeControlId,
 } from '../../src/shared/types.ts';
-import type { PersistenceOutcome } from './chessDataStore.ts';
+import type { ChessSeatStatsDoc, PersistenceOutcome } from './chessDataStore.ts';
 
 /**
  * Chess Pro match options extending `@randseed/server-sdk` `MatchOptions`
@@ -69,6 +70,13 @@ export interface AuthoritativeChessState {
     w: TableSeat;
     b: TableSeat;
   };
+  /** Server-persisted durable stats from `platform.data` (`chess_seat_stats`) keyed by human playerId. */
+  seatStats: Record<string, ChessSeatStatsDoc>;
+  /** Server-queried top standings from `platform.data` (`chess_seat_stats`). */
+  leaderboard: ChessSeatStatsDoc[];
+  leaderboardSortBy: 'elo' | 'seasonScore';
+  /** Authoritative post-match rating deltas computed on server settlement. */
+  ratingSettlement: RatingDeltaSummary[] | null;
   clocks: {
     whiteMs: number;
     blackMs: number;

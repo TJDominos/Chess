@@ -217,7 +217,7 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
     if (!moveListNode) return;
     const measure = (height: number) => {
       if (height <= 0) return;
-      const next = Math.max(4, Math.floor((height + 2) / MOVE_ROW_PITCH_PX));
+      const next = Math.max(2, Math.floor((height + 2) / MOVE_ROW_PITCH_PX));
       setMovesPerPage((prev) => (prev === next ? prev : next));
     };
     measure(moveListNode.clientHeight);
@@ -563,8 +563,8 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
     };
 
     return (
-      <aside className="w-full h-full bg-[#FDFBF7] border border-[#D8CEBD] rounded-2xl shadow-[0_10px_28px_rgba(30,21,19,0.08)] p-4 flex flex-col justify-between gap-2.5 min-h-0 overflow-hidden">
-        <div className="shrink-0 -mx-4 -mt-4 px-4 pt-3.5 pb-3 bg-[#F4EDE1] border-b border-[#E0D5C3] rounded-t-2xl flex flex-col gap-1.5">
+      <aside className="w-full h-full bg-[#FDFBF7] border border-[#D8CEBD] rounded-2xl shadow-[0_10px_28px_rgba(30,21,19,0.08)] p-3 sm:p-4 flex flex-col justify-between gap-1.5 sm:gap-2.5 min-h-0 overflow-hidden">
+        <div className="shrink-0 -mx-3 -mt-3 sm:-mx-4 sm:-mt-4 px-3 sm:px-4 pt-2.5 sm:pt-3.5 pb-2 sm:pb-3 bg-[#F4EDE1] border-b border-[#E0D5C3] rounded-t-2xl flex flex-col gap-1">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-[#1F1A17] truncate">
               {t.history.replayingGame} · {resultText}
@@ -794,9 +794,9 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
     };
 
     return (
-      <aside className="w-full h-full bg-[#FDFBF7] border border-[#D8CEBD] rounded-2xl shadow-[0_10px_28px_rgba(30,21,19,0.08)] p-4 flex flex-col justify-between gap-2.5 min-h-0 overflow-hidden">
+      <aside className="w-full h-full bg-[#FDFBF7] border border-[#D8CEBD] rounded-2xl shadow-[0_10px_28px_rgba(30,21,19,0.08)] p-3 sm:p-4 flex flex-col justify-between gap-1.5 sm:gap-2.5 min-h-0 overflow-hidden">
         {/* Table Status Header */}
-        <div className="shrink-0 -mx-4 -mt-4 px-4 pt-3.5 pb-3 bg-[#F4EDE1] border-b border-[#E0D5C3] rounded-t-2xl">
+        <div className="shrink-0 -mx-3 -mt-3 sm:-mx-4 sm:-mt-4 px-3 sm:px-4 pt-2.5 sm:pt-3.5 pb-2 sm:pb-3 bg-[#F4EDE1] border-b border-[#E0D5C3] rounded-t-2xl">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-[#1F1A17] truncate">
               {getLocalizedMatchStatus(activeTable, t)}
@@ -1065,7 +1065,7 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
         {renderBeginnerAssistBar(true)}
 
         {/* Match Actions + Export & Randseed Agent Bridge */}
-        <div className="shrink-0 -mx-4 -mb-4 px-4 py-3 bg-[#F4EDE1] border-t border-[#E0D5C3] rounded-b-2xl flex flex-col gap-2">
+        <div className="shrink-0 -mx-3 -mb-3 sm:-mx-4 sm:-mb-4 px-3 sm:px-4 py-2 sm:py-3 bg-[#F4EDE1] border-t border-[#E0D5C3] rounded-b-2xl flex flex-col gap-1.5 sm:gap-2">
           {/* In-Match Draw / Resign or Post-Match Return / Rematch */}
           {activeRole === 'player' && activeTable.status === 'active' ? (
             <div className="flex items-center gap-2">
@@ -1245,7 +1245,7 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
           role="tab"
           aria-selected={lobbyTab === 'challenges'}
           onClick={() => setLobbyTab('challenges')}
-          className={`h-8 px-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-colors whitespace-nowrap min-w-0 ${
+          className={`h-8 px-1 sm:px-1.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-0.5 sm:gap-1 transition-colors whitespace-nowrap min-w-0 ${
             lobbyTab === 'challenges'
               ? 'bg-[#FDFBF7] text-[#1F1A17] shadow-xs border border-[#D8CEBD]'
               : 'text-[#665C52] hover:text-[#1F1A17] border border-transparent'
@@ -1253,7 +1253,7 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
         >
           <span className="truncate">{t.playPanel.openChallengesTitle}</span>
           <span
-            className={`text-[11px] tabular-nums shrink-0 ${
+            className={`text-[10px] sm:text-[11px] tabular-nums shrink-0 ${
               lobbyTab === 'challenges' ? 'text-[#6D271C]' : 'text-[#8C8176]'
             }`}
           >
@@ -1266,7 +1266,7 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
           role="tab"
           aria-selected={lobbyTab === 'matches'}
           onClick={() => setLobbyTab('matches')}
-          className={`h-8 px-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-colors whitespace-nowrap min-w-0 ${
+          className={`h-8 px-1 sm:px-1.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-0.5 sm:gap-1 transition-colors whitespace-nowrap min-w-0 ${
             lobbyTab === 'matches'
               ? 'bg-[#FDFBF7] text-[#1F1A17] shadow-xs border border-[#D8CEBD]'
               : 'text-[#665C52] hover:text-[#1F1A17] border border-transparent'
@@ -1274,7 +1274,7 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
         >
           <span className="truncate">{t.playPanel.matchesTab}</span>
           <span
-            className={`text-[11px] tabular-nums shrink-0 ${
+            className={`text-[10px] sm:text-[11px] tabular-nums shrink-0 ${
               lobbyTab === 'matches' ? 'text-[#6D271C]' : 'text-[#8C8176]'
             }`}
           >
@@ -1287,7 +1287,7 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
           role="tab"
           aria-selected={lobbyTab === 'online'}
           onClick={() => setLobbyTab('online')}
-          className={`h-8 px-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-colors whitespace-nowrap min-w-0 ${
+          className={`h-8 px-1 sm:px-1.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-0.5 sm:gap-1 transition-colors whitespace-nowrap min-w-0 ${
             lobbyTab === 'online'
               ? 'bg-[#FDFBF7] text-[#1F1A17] shadow-xs border border-[#D8CEBD]'
               : 'text-[#665C52] hover:text-[#1F1A17] border border-transparent'
@@ -1295,7 +1295,7 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
         >
           <span className="truncate">{t.playPanel.onlineTab}</span>
           <span
-            className={`text-[11px] tabular-nums shrink-0 ${
+            className={`text-[10px] sm:text-[11px] tabular-nums shrink-0 ${
               lobbyTab === 'online' ? 'text-[#2E6F4E]' : 'text-[#8C8176]'
             }`}
           >

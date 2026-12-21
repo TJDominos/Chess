@@ -69,53 +69,59 @@ export const RanksView: React.FC<RanksViewProps> = ({ leaderboard, currentPlayer
             </div>
 
             <div className="flex-1 min-h-0 divide-y divide-[#EFECE6]">
-              {visibleRows.map((p, idx) => {
-                const rank = safePage * ROWS_PER_PAGE + idx + 1;
-                const isMe = p.playerId === currentPlayerId;
-                const tierLabel = t.tiers[p.level] ?? p.title;
-                return (
-                  <div
-                    key={p.playerId}
-                    className={`grid grid-cols-12 gap-2 py-2.5 items-center text-sm tabular-nums ${
-                      isMe ? 'bg-[#3B7A57]/8 -mx-2 px-2 rounded-lg' : ''
-                    }`}
-                  >
-                    <span className="col-span-1 text-xs font-semibold text-[#666057]">{rank}</span>
-                    <div className="col-span-4 min-w-0 flex items-center gap-2.5">
-                      <div
-                        className={`w-8 h-8 rounded-full border flex items-center justify-center text-[11px] font-bold shrink-0 ${
-                          isMe
-                            ? 'bg-[#3B7A57] border-[#2E6346] text-white'
-                            : 'bg-[#F4F2EE] border-[#E4E0D8] text-[#1F1D1A]'
-                        }`}
-                      >
-                        {p.displayName.slice(0, 2).toUpperCase()}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="font-semibold text-[#1F1D1A] truncate text-xs sm:text-sm">
-                          {p.displayName}
-                          {isMe ? ` (${t.common.you})` : ''}
+              {visibleRows.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-center px-4 text-xs sm:text-sm text-[#666057]">
+                  {t.ranks.emptyStandings}
+                </div>
+              ) : (
+                visibleRows.map((p, idx) => {
+                  const rank = safePage * ROWS_PER_PAGE + idx + 1;
+                  const isMe = p.playerId === currentPlayerId;
+                  const tierLabel = t.tiers[p.level] ?? p.title;
+                  return (
+                    <div
+                      key={p.playerId}
+                      className={`grid grid-cols-12 gap-2 py-2.5 items-center text-sm tabular-nums ${
+                        isMe ? 'bg-[#3B7A57]/8 -mx-2 px-2 rounded-lg' : ''
+                      }`}
+                    >
+                      <span className="col-span-1 text-xs font-semibold text-[#666057]">{rank}</span>
+                      <div className="col-span-4 min-w-0 flex items-center gap-2.5">
+                        <div
+                          className={`w-8 h-8 rounded-full border flex items-center justify-center text-[11px] font-bold shrink-0 ${
+                            isMe
+                              ? 'bg-[#3B7A57] border-[#2E6346] text-white'
+                              : 'bg-[#F4F2EE] border-[#E4E0D8] text-[#1F1D1A]'
+                          }`}
+                        >
+                          {p.displayName.slice(0, 2).toUpperCase()}
                         </div>
-                        <div className="text-[11px] text-[#666057] truncate">{tierLabel}</div>
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#1F1D1A] truncate text-xs sm:text-sm">
+                            {p.displayName}
+                            {isMe ? ` (${t.common.you})` : ''}
+                          </div>
+                          <div className="text-[11px] text-[#666057] truncate">{tierLabel}</div>
+                        </div>
+                      </div>
+                      <span className="col-span-2 text-right text-xs sm:text-sm font-bold text-[#6D271C] whitespace-nowrap">
+                        Lv.{p.level}
+                      </span>
+                      <span className="col-span-2 text-right text-xs sm:text-sm font-bold text-[#1F1D1A]">
+                        {p.elo}
+                      </span>
+                      <div className="col-span-3 text-right">
+                        <div className="text-xs font-semibold text-[#1F1D1A]">
+                          {p.winRate.toFixed(1)}%
+                        </div>
+                        <div className="text-[10px] text-[#666057]">
+                          {p.wins}W-{p.draws}D-{p.losses}L
+                        </div>
                       </div>
                     </div>
-                    <span className="col-span-2 text-right text-xs sm:text-sm font-bold text-[#6D271C] whitespace-nowrap">
-                      Lv.{p.level}
-                    </span>
-                    <span className="col-span-2 text-right text-xs sm:text-sm font-bold text-[#1F1D1A]">
-                      {p.elo}
-                    </span>
-                    <div className="col-span-3 text-right">
-                      <div className="text-xs font-semibold text-[#1F1D1A]">
-                        {p.winRate.toFixed(1)}%
-                      </div>
-                      <div className="text-[10px] text-[#666057]">
-                        {p.wins}W-{p.draws}D-{p.losses}L
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </div>
 

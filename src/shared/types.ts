@@ -257,9 +257,18 @@ export interface LobbySnapshot {
 }
 
 export interface ChessActionPayload {
-  type: 'move' | 'join_seat' | 'resign' | 'offer_draw' | 'accept_draw' | 'decline_draw' | 'rematch';
+  type:
+    | 'move'
+    | 'join_seat'
+    | 'resign'
+    | 'offer_draw'
+    | 'accept_draw'
+    | 'decline_draw'
+    | 'rematch'
+    | 'request_leaderboard';
   uci?: string;
   seat?: ChessColor;
+  sortBy?: 'elo' | 'seasonScore';
   actionId?: string;
   /** 1-128 byte ASCII guard token matching /^[A-Za-z0-9._:-]{1,128}$/ for guardedHumanActions only. */
   actionGuard?: string;

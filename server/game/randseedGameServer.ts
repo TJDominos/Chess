@@ -18,7 +18,6 @@ import {
   type TimeControlId,
 } from '../../src/shared/types.ts';
 import { chooseBotMoveUci, INITIAL_FEN } from '../../src/shared/chessEngine.ts';
-import { getLeagueTierInfo } from '../../src/shared/league.ts';
 import {
   getAgentCapabilities,
   getAgentPlayerContract,
@@ -27,7 +26,6 @@ import {
 import {
   chessPlatformDataStore,
   type ChessPlatformDataStore,
-  type PersistenceOutcome,
 } from './chessDataStore.ts';
 import {
   applyChessPlayerAction,
@@ -35,25 +33,21 @@ import {
   makeBotSeat,
   makeHumanSeat,
 } from './chessRulesReducer.ts';
+import {
+  applySettlementAndRefreshLeaderboard,
+  hydrateJoinedSeatStats,
+  hydrateSeatsAndLeaderboard,
+  refreshRoomLeaderboard,
+  sanitizePersistenceOutcome,
+} from './serverStatsSync.ts';
+import { buildChessGameManifest, buildMatchResultUnits } from './randseedManifest.ts';
 import type {
   AuthoritativeChessState,
   RandseedActionResult,
-  RandseedGameManifest,
   RandseedMatchConfig,
   RandseedResultUnit,
   RandseedTickContext,
 } from './types.ts';
-
-function sanitizeOutcome(outcome: PersistenceOutcome): PersistenceOutcome {
-  return {
-    status: outcome.status,
-    durableSaved: outcome.durableSaved,
-    ...(outcome.errorCode ? { errorCode: outcome.errorCode } : {}),
-    ...(outcome.matchRecordRevision !== undefined
-      ? { matchRecordRevision: outcome.matchRecordRevision }
-      : {}),
-  };
-}
 
 export function createRandseedChessGameServer(
   dataStore: ChessPlatformDataStore = chessPlatformDataStore
@@ -65,65 +59,7 @@ export function createRandseedChessGameServer(
     agentPlayerContract: getAgentPlayerContract,
     projectAgentPlayerView: projectChessAgentPlayerView,
 
-    manifest(): RandseedGameManifest {
-      return {
-        title: 'Chess Pro',
-        version: '1.0.0',
-        minPlayers: 1,
-        maxPlayers: 2,
-        tickRateHz: 5,
-        persistentTable: false,
-        guardedHumanActions: ['move', 'join_seat'],
-        optionsSchema: {
-          type: 'object',
-          properties: {
-            mode: { type: 'string', enum: ['pvp', 'bot'] },
-            timeControlId: {
-              type: 'string',
-              enum: ['1+0', '2+1', '3+0', '3+2', '5+0', '10+0', '15+10', 'unlimited'],
-            },
-            botLevel: { type: 'string', enum: ['novice', 'club', 'tactician'] },
-            sidePreference: { type: 'string', enum: ['white', 'black', 'random'] },
-            rated: { type: 'boolean' },
-          },
-          additionalProperties: true,
-        },
-        resultDefinition: {
-          version: '1.0.0',
-          unitTypes: ['match'],
-          metrics: [
-            {
-              id: 'wins',
-              scope: 'participant',
-              unit: 'count',
-              unitTypes: ['match'],
-              aggregation: 'sum',
-            },
-            {
-              id: 'draws',
-              scope: 'participant',
-              unit: 'count',
-              unitTypes: ['match'],
-              aggregation: 'sum',
-            },
-            {
-              id: 'losses',
-              scope: 'participant',
-              unit: 'count',
-              unitTypes: ['match'],
-              aggregation: 'sum',
-            },
-            {
-              id: 'pliesPlayed',
-              scope: 'participant',
-              unit: 'count',
-              unitTypes: ['match'],
-              aggregation: 'sum',
-            },
-          ],
-        },
-      };
-    },
+    manifest: buildChessGameManifest,
 
     async init(config: RandseedMatchConfig): Promise<InitResult<AuthoritativeChessState>> {
       const opts = config.options ?? {};
@@ -146,23 +82,8 @@ export function createRandseedChessGameServer(
         seat1 = makeBotSeat(botLevel ?? 'club');
       }
 
-      // Hydrate durable Elo/tier from platform.data (fail-closed: never fall back to local files/memory)
-      let persistence: PersistenceOutcome = await dataStore.ensureSchemas();
-      if (persistence.status === 'ready') {
-        for (const seat of [seat0, seat1]) {
-          if (seat.kind !== 'human') continue;
-          const read = await dataStore.readSeatStats(seat.playerId);
-          persistence = read.outcome;
-          if (read.outcome.status !== 'ready') break;
-          const stats = read.record && !read.record.deleted ? read.record.value : null;
-          if (stats && typeof stats.elo === 'number') {
-            seat.elo = stats.elo;
-            const tier = getLeagueTierInfo(stats.elo);
-            seat.level = tier.level;
-            seat.titleCode = tier.titleCode;
-          }
-        }
-      }
+      // Hydrate durable Elo/stats & leaderboard from platform.data (fail-closed: never fall back to local files/memory)
+      const hydrated = await hydrateSeatsAndLeaderboard(dataStore, [seat0, seat1], 'elo');
 
       const firstIsWhite =
         sidePref === 'white' ? true : sidePref === 'black' ? false : firstCoinFlip;
@@ -180,6 +101,10 @@ export function createRandseedChessGameServer(
         status: 'active',
         winner: null,
         seats: firstIsWhite ? { w: seat0, b: seat1 } : { w: seat1, b: seat0 },
+        seatStats: hydrated.seatStats,
+        leaderboard: hydrated.leaderboard,
+        leaderboardSortBy: 'elo',
+        ratingSettlement: null,
         clocks: {
           whiteMs: tc.initialMs,
           blackMs: tc.initialMs,
@@ -193,7 +118,7 @@ export function createRandseedChessGameServer(
         countdownRemainingSec: opts.skipCountdown ? 0 : 3.0,
         botThinkRemainingSec: 0.45,
         resultEmitted: false,
-        persistence: sanitizeOutcome(persistence),
+        persistence: hydrated.persistence,
       };
 
       return {
@@ -265,8 +190,33 @@ export function createRandseedChessGameServer(
           continue;
         }
 
+        if (input.data?.type === 'request_leaderboard') {
+          const sortBy = input.data.sortBy === 'seasonScore' ? 'seasonScore' : 'elo';
+          const refreshed = await refreshRoomLeaderboard(dataStore, state, sortBy);
+          stateChanged = true;
+          if (dedupId) {
+            state.processedActionIds.push(dedupId);
+            if (state.processedActionIds.length > 128) state.processedActionIds.shift();
+          }
+          if (wireActionId) {
+            actionResults.push(
+              refreshed
+                ? { actionId: wireActionId, status: 'applied' }
+                : {
+                    actionId: wireActionId,
+                    status: 'rejected',
+                    code: state.persistence.errorCode ?? 'LEADERBOARD_UNAVAILABLE',
+                  }
+            );
+          }
+          continue;
+        }
+
         const applied = applyChessPlayerAction(state, input.playerId, input.data);
         if (applied.accepted) {
+          if (input.data?.type === 'join_seat') {
+            await hydrateJoinedSeatStats(dataStore, state, input.playerId);
+          }
           stateChanged = true;
           if (dedupId) {
             state.processedActionIds.push(dedupId);
@@ -316,42 +266,7 @@ export function createRandseedChessGameServer(
       if (state.status !== 'active' && !state.resultEmitted) {
         state.resultEmitted = true;
         stateChanged = true;
-
-        const seenPlayers = new Set<string>();
-        const participants = (['w', 'b'] as ChessColor[]).flatMap((color) => {
-          const seat = state.seats[color];
-          if (seenPlayers.has(seat.playerId)) return [];
-          seenPlayers.add(seat.playerId);
-          const outcome: 'win' | 'loss' | 'draw' =
-            state.winner === null ? 'draw' : state.winner === color ? 'win' : 'loss';
-          const rank = outcome === 'win' ? 1 : outcome === 'draw' ? 1 : 2;
-          return [
-            {
-              playerId: seat.playerId,
-              outcome,
-              rank,
-              metrics: {
-                wins: outcome === 'win' ? 1 : 0,
-                draws: outcome === 'draw' ? 1 : 0,
-                losses: outcome === 'loss' ? 1 : 0,
-                pliesPlayed: state.history.length,
-              },
-            },
-          ];
-        });
-
-        resultUnits = [
-          {
-            schemaVersion: 1,
-            eventId: `match-result:${state.matchId}`,
-            matchId: state.matchId,
-            unitId: 'final',
-            unitType: 'match',
-            rulesVersion: '1.0.0',
-            definitionVersion: '1.0.0',
-            participants,
-          },
-        ];
+        resultUnits = buildMatchResultUnits(state);
 
         const persistOutcome = await dataStore.persistMatchCompletion({
           matchId: state.matchId,
@@ -374,7 +289,7 @@ export function createRandseedChessGameServer(
             elo: state.seats.b.elo,
           },
         });
-        state.persistence = sanitizeOutcome(persistOutcome);
+        await applySettlementAndRefreshLeaderboard(dataStore, state, persistOutcome);
       }
 
       return {
@@ -452,7 +367,7 @@ export function createRandseedChessGameServer(
       const next = structuredClone(state);
       if (cmd.type === 'read_seat_stats' && typeof cmd.data?.playerId === 'string') {
         const res = await dataStore.readSeatStats(cmd.data.playerId);
-        next.persistence = sanitizeOutcome(res.outcome);
+        next.persistence = sanitizePersistenceOutcome(res.outcome);
         return {
           state: next,
           broadcasts: [
@@ -464,10 +379,31 @@ export function createRandseedChessGameServer(
           ],
         };
       }
+      if (cmd.type === 'read_leaderboard') {
+        const sortBy = cmd.data?.sortBy === 'seasonScore' ? 'seasonScore' : 'elo';
+        const limit = typeof cmd.data?.limit === 'number' ? cmd.data.limit : 35;
+        const res = await dataStore.queryLeaderboard(sortBy, limit);
+        next.persistence = sanitizePersistenceOutcome(res.outcome);
+        if (res.outcome.status === 'ready') {
+          next.leaderboardSortBy = sortBy;
+          next.leaderboard = res.items;
+        }
+        return {
+          state: next,
+          broadcasts: [
+            {
+              type: 'leaderboard',
+              outcome: next.persistence,
+              sortBy,
+              items: res.items,
+            },
+          ],
+        };
+      }
       if (cmd.type === 'read_recent_matches') {
         const limit = typeof cmd.data?.limit === 'number' ? cmd.data.limit : 20;
         const res = await dataStore.queryRecentMatches(limit);
-        next.persistence = sanitizeOutcome(res.outcome);
+        next.persistence = sanitizePersistenceOutcome(res.outcome);
         return {
           state: next,
           broadcasts: [

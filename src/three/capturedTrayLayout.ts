@@ -99,7 +99,7 @@ export function buildCapturedTrays(
     base.receiveShadow = enableShadows;
     tray.add(base);
 
-    const bed = new THREE.Mesh(velvetBedGeo, materials.blackCrownVelvetMaterial);
+    const bed = new THREE.Mesh(velvetBedGeo, materials.trayVelvetMaterial);
     bed.position.y = -0.238;
     bed.receiveShadow = enableShadows;
     tray.add(bed);

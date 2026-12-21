@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bot, Swords, X } from 'lucide-react';
 import { useChessClient } from './hooks/useChessClient';
 import { ChessBoard3D } from './components/ChessBoard3D';
-import { ChessPieceSvg } from './components/ChessPieceSvg';
 import { BoardSidePanel, type NavSection } from './components/BoardSidePanel';
-import { DesktopNavRail, MobileNavBar } from './components/FloatingNavRail';
+import { DesktopNavRail } from './components/FloatingNavRail';
+import { MobilePanelOverlay } from './components/MobilePanelOverlay';
+import { MatchPlayerHud, type PlayerHudClockConfig } from './components/MatchPlayerHud';
 import { QuickMatchDock, type QuickOpponentId } from './components/QuickMatchDock';
 import { RanksView } from './components/RanksView';
 import { HistoryView } from './components/HistoryView';
@@ -23,7 +24,6 @@ import {
   type TranslationDict,
 } from './i18n/translations';
 import type {
-  BotLevel,
   ChessColor,
   GameStatus,
   MatchHistoryRecord,
@@ -47,59 +47,7 @@ function loadSavedBoolean(key: string, fallback: boolean): boolean {
   return fallback;
 }
 
-function formatClock(ms: number, unlimited: boolean): string {
-  if (unlimited) return '∞';
-  const clamped = Math.max(0, ms);
-  const totalSec = Math.ceil(clamped / 1000);
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  if (clamped < 10_000 && clamped > 0) {
-    const tenths = Math.floor((clamped % 1000) / 100);
-    return `0:${String(Math.floor(clamped / 1000)).padStart(2, '0')}.${tenths}`;
-  }
-  return `${mins}:${String(secs).padStart(2, '0')}`;
-}
-
 const EMPTY_STRING_ARRAY: string[] = [];
-
-function LiveClockBadge({
-  baseMs,
-  lastTickAtMs,
-  running,
-  unlimited,
-}: {
-  baseMs: number;
-  lastTickAtMs: number;
-  running: boolean;
-  unlimited: boolean;
-}) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!running || unlimited) return;
-    setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 200);
-    return () => window.clearInterval(id);
-  }, [running, unlimited, baseMs, lastTickAtMs]);
-
-  const displayedMs =
-    running && !unlimited ? Math.max(0, baseMs - Math.max(0, nowMs - lastTickAtMs)) : baseMs;
-  const isLow = !unlimited && displayedMs > 0 && displayedMs <= 20_000;
-
-  return (
-    <div
-      className={`px-3 py-1 rounded-lg border text-sm sm:text-base font-bold tabular-nums shrink-0 transition-colors ${
-        isLow
-          ? 'bg-[#FEF2F2] border-[#E89B96] text-[#B83A32]'
-          : running
-            ? 'bg-[#1E1513] border-[#D8B048] text-[#FBF4E4]'
-            : 'bg-[#F4EDE1] border-[#D8CEBD] text-[#3A322C]'
-      }`}
-    >
-      {formatClock(displayedMs, unlimited)}
-    </div>
-  );
-}
 
 function getGameEndReason(status: GameStatus, t: TranslationDict): string {
   switch (status) {
@@ -133,8 +81,29 @@ export default function App() {
   const [modalMode, setModalMode] = useState<ModalMode>('challenge');
   const [challengeTarget, setChallengeTarget] = useState<OnlinePlayerSummary | null>(null);
   const [boardStartPromptOpen, setBoardStartPromptOpen] = useState(false);
+  const [dockHighlighted, setDockHighlighted] = useState(false);
+  const dockHighlightTimerRef = useRef<number | null>(null);
   const [orientation, setOrientation] = useState<ChessColor>('w');
   const [mobileDrawer, setMobileDrawer] = useState<'board' | 'panel'>('board');
+
+  const triggerDockHighlight = useCallback(() => {
+    setDockHighlighted(true);
+    if (dockHighlightTimerRef.current !== null) {
+      window.clearTimeout(dockHighlightTimerRef.current);
+    }
+    dockHighlightTimerRef.current = window.setTimeout(() => {
+      setDockHighlighted(false);
+      dockHighlightTimerRef.current = null;
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (dockHighlightTimerRef.current !== null) {
+        window.clearTimeout(dockHighlightTimerRef.current);
+      }
+    };
+  }, []);
 
   // Quick Match controls directly beneath the chessboard (with White / Black / Random side selection)
   const [quickOpponent, setQuickOpponent] = useState<QuickOpponentId>('club');
@@ -431,72 +400,140 @@ export default function App() {
     dismissedSettlementTableId !== activeTable.tableId;
 
   const isBoardScreen = nav !== 'ranks' && !(nav === 'history' && !replayRecord);
+  const inMatchOrReplay = Boolean(
+    (showingHistoryReplay && replayRecord) || (showingActiveTable && activeTable)
+  );
 
-  const renderPlayerStrip = (
+  const getPlayerHudProps = (
     seat: TableSeat,
     color: ChessColor,
-    clockConfig: { baseMs: number; lastTickAtMs: number; running: boolean; unlimited: boolean } | null
-  ) => {
-    const captured = color === 'w' ? material.capturedByWhite : material.capturedByBlack;
-    const adv = color === 'w' ? material.whiteAdvantage : material.blackAdvantage;
-    const capturedColor: ChessColor = color === 'w' ? 'b' : 'w';
+    clockConfig: PlayerHudClockConfig | null
+  ) => ({
+    seat,
+    color,
+    capturedPieces: color === 'w' ? material.capturedByWhite : material.capturedByBlack,
+    materialAdvantage: color === 'w' ? material.whiteAdvantage : material.blackAdvantage,
+    clockConfig,
+  });
 
-    return (
-      <div className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#FDFBF7]/92 border border-[#D8CEBD] shadow-[0_2px_8px_rgba(30,21,19,0.05)] shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          {/* Player Avatar: 32x32px round */}
-          <div
-            className={`w-8 h-8 rounded-full border flex items-center justify-center text-[11px] font-bold shrink-0 ${
-              color === 'w'
-                ? 'bg-[#FAF4E8] border-[#C8A972] text-[#2A140F]'
-                : 'bg-[#2A1713] border-[#6D271C] text-[#FBF4E4]'
-            }`}
-          >
-            {seat.titleCode}
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-sm font-bold text-[#1F1A17] truncate">
-                {seat.displayName}
-              </span>
-              <span className="text-xs text-[#665C52] tabular-nums shrink-0">
-                Lv.{seat.level} · {seat.elo}
-              </span>
-            </div>
-            <div className="flex items-center gap-0.5 h-3.5">
-              {captured.slice(0, 12).map((p, idx) => (
-                <span key={`${p}-${idx}`} className="w-3 h-3 inline-block">
-                  <ChessPieceSvg type={p} color={capturedColor} />
-                </span>
-              ))}
-              {adv > 0 && (
-                <span className="text-[11px] font-semibold text-[#665C52] tabular-nums ml-1">
-                  +{adv}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
+  const topHudData =
+    showingHistoryReplay && replayRecord
+      ? getPlayerHudProps(
+          topColor === 'w' ? replayRecord.white : replayRecord.black,
+          topColor,
+          null
+        )
+      : showingActiveTable && activeTable
+        ? getPlayerHudProps(activeTable.seats[topColor], topColor, {
+            baseMs: topColor === 'w' ? activeTable.clocks.whiteMs : activeTable.clocks.blackMs,
+            lastTickAtMs: activeTable.clocks.lastTickAtMs,
+            running:
+              activeTable.status === 'active' &&
+              activeTable.countdownMs <= 0 &&
+              activeTable.turn === topColor,
+            unlimited: activeTable.timeControl.initialMs === 0,
+          })
+        : null;
 
-        {clockConfig !== null && (
-          <LiveClockBadge
-            baseMs={clockConfig.baseMs}
-            lastTickAtMs={clockConfig.lastTickAtMs}
-            running={clockConfig.running}
-            unlimited={clockConfig.unlimited}
-          />
-        )}
-      </div>
-    );
-  };
+  const bottomHudData =
+    showingHistoryReplay && replayRecord
+      ? getPlayerHudProps(
+          bottomColor === 'w' ? replayRecord.white : replayRecord.black,
+          bottomColor,
+          null
+        )
+      : showingActiveTable && activeTable
+        ? getPlayerHudProps(activeTable.seats[bottomColor], bottomColor, {
+            baseMs:
+              bottomColor === 'w' ? activeTable.clocks.whiteMs : activeTable.clocks.blackMs,
+            lastTickAtMs: activeTable.clocks.lastTickAtMs,
+            running:
+              activeTable.status === 'active' &&
+              activeTable.countdownMs <= 0 &&
+              activeTable.turn === bottomColor,
+            unlimited: activeTable.timeControl.initialMs === 0,
+          })
+        : null;
 
   const mySettlement =
     activeTable?.ratingSettlement?.find((s) => s.playerId === client.playerId) ?? null;
 
+  const incomingDrawOfferAlert =
+    showingActiveTable &&
+    activeTable !== null &&
+    client.activeRole === 'player' &&
+    activeTable.status === 'active' &&
+    playerColor !== null &&
+    activeTable.drawOfferBy !== null &&
+    activeTable.drawOfferBy !== playerColor;
+
+  const mobilePanelLabel =
+    showingActiveTable || showingHistoryReplay ? t.common.moves : t.common.lobby;
+  const mobilePanelBadgeCount =
+    showingActiveTable || showingHistoryReplay
+      ? 0
+      : client.lobby.challenges.length;
+
+  const renderSidePanel = () => (
+    <BoardSidePanel
+      nav={nav}
+      locale={locale}
+      t={t}
+      profile={client.profile}
+      playerId={client.playerId}
+      lobby={client.lobby}
+      activeTable={showingActiveTable ? activeTable : null}
+      activeRole={client.activeRole}
+      viewPly={viewPly}
+      onSetViewPly={setViewPly}
+      showMoveGuides={showMoveGuides}
+      onToggleMoveGuides={toggleMoveGuides}
+      showThreatAlerts={showThreatAlerts}
+      onToggleThreatAlerts={toggleThreatAlerts}
+      onTriggerCoachHint={handleTriggerCoachHint}
+      onUpdateName={client.updateDisplayName}
+      onOpenModal={(mode) => {
+        setMobileDrawer('board');
+        openModal(mode);
+      }}
+      onChallengeOnlinePlayer={(target) => {
+        setMobileDrawer('board');
+        openDirectChallengeModal(target);
+      }}
+      onAcceptChallenge={(challengeId) => {
+        setMobileDrawer('board');
+        client.acceptChallenge(challengeId);
+      }}
+      onCancelChallenge={client.cancelChallenge}
+      onDeclineChallenge={client.declineChallenge}
+      onOpenBotTable={(opts) => {
+        setMobileDrawer('board');
+        client.openBotTable(opts);
+      }}
+      onWatchTable={(tableId) => {
+        setMobileDrawer('board');
+        client.joinTable(tableId);
+      }}
+      onToggleTableSpectators={client.setTableSpectators}
+      actionsDisabled={actionsLocked}
+      onAction={client.sendTableAction}
+      onNavigateRanks={() => handleNavChange('ranks')}
+      onToast={client.showToast}
+      onReturnToPlay={handleConfirmReturnToPlay}
+      replayRecord={replayRecord}
+      replayPly={replayPly}
+      onSetReplayPly={setReplayPly}
+      onExitReplay={() => {
+        setReplayRecord(null);
+        setMobileDrawer('board');
+      }}
+    />
+  );
+
   return (
-    <div className="h-[100dvh] w-full overflow-hidden flex flex-col bg-[#E7DFD2] text-[#1F1A17] relative">
-      {/* Full-Height Centered Arena: Nav Rail Docked Right Next to Board + Right Lobby Panel */}
-      <main className="flex-1 min-h-0 overflow-hidden bg-[#E7DFD2] p-3 sm:p-4 relative flex items-center justify-center">
+    <div className="h-full max-h-[100dvh] w-full overflow-hidden flex flex-col bg-[#E7DFD2] text-[#1F1A17] relative">
+      {/* Full-Height Centered Arena: Left Nav Rail (All Screens) + Repositioned Match Clocks + Maximized 3D Board + Right Panel */}
+      <main className="flex-1 min-h-0 overflow-hidden bg-[#E7DFD2] px-0.5 py-1.5 sm:p-3 lg:p-4 relative flex items-center justify-center">
         {client.roomTransitioning && (
           <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-[#FDFBF7] border border-[#D8CEBD] shadow-sm rounded-lg px-3 py-1.5 text-xs font-medium text-[#665C52]">
             {t.common.connecting}
@@ -512,18 +549,19 @@ export default function App() {
           </div>
         )}
 
-        <div className="w-full h-full max-w-[1220px] mx-auto flex items-stretch justify-center gap-2.5 lg:gap-3 min-h-0 overflow-hidden">
-          {/* Desktop Logo + Vertical Icon Rail — Docked directly next to the chessboard */}
+        <div className="w-full h-full max-w-[1320px] mx-auto flex items-stretch justify-center gap-2 sm:gap-2.5 lg:gap-3 min-h-0 overflow-hidden">
+          {/* Unified Left Vertical Floating Menu Rail — Collapses by default on mobile and during matches */}
           <DesktopNavRail
             nav={nav}
             locale={locale}
             t={t}
+            collapsible={inMatchOrReplay}
             onNavChange={handleNavChange}
             onChangeLocale={handleChangeLocale}
           />
 
           {nav === 'ranks' ? (
-            <div className="flex-1 max-w-[1060px] h-full min-h-0 overflow-hidden flex items-center justify-center">
+            <div className="flex-1 max-w-[1060px] h-full min-h-0 overflow-hidden flex items-center justify-center pt-10 px-1.5 md:pt-0 md:px-0">
               <RanksView
                 leaderboard={client.leaderboard}
                 currentPlayerId={client.playerId}
@@ -531,7 +569,7 @@ export default function App() {
               />
             </div>
           ) : nav === 'history' && !replayRecord ? (
-            <div className="flex-1 max-w-[1060px] h-full min-h-0 overflow-hidden flex items-center justify-center">
+            <div className="flex-1 max-w-[1060px] h-full min-h-0 overflow-hidden flex items-center justify-center pt-10 px-1.5 md:pt-0 md:px-0">
               <HistoryView
                 history={client.history}
                 currentPlayerId={client.playerId}
@@ -542,34 +580,40 @@ export default function App() {
             </div>
           ) : (
             <>
-              {/* Dominant 3D Chessboard Column — Aspect-capped so wooden board sits snug against Nav Rail */}
+              {/* Medium+ (>=md) Side-Docked Match Clocks Column — Enlarged Avatars + Right-Aligned Timers */}
+              {inMatchOrReplay && topHudData && bottomHudData && (
+                <div className="hidden md:flex w-[158px] xl:w-[172px] shrink-0 h-full flex-col justify-between py-1 min-h-0">
+                  <MatchPlayerHud {...topHudData} variant="side-card" />
+                  <MatchPlayerHud {...bottomHudData} variant="side-card" />
+                </div>
+              )}
+
+              {/* Maximized Dominant 3D Chessboard Column */}
               <section
-                className={`flex-1 lg:max-w-[min(760px,calc((100dvh-116px)*1.17))] h-full flex flex-col items-center justify-center min-w-0 min-h-0 overflow-hidden ${
-                  mobileDrawer === 'panel' ? 'hidden lg:flex' : 'flex'
+                className={`flex-1 h-full flex flex-col items-center justify-center min-w-0 min-h-0 overflow-hidden ${
+                  inMatchOrReplay
+                    ? 'lg:max-w-[min(800px,calc((100dvh-32px)*1.12))]'
+                    : 'lg:max-w-[min(780px,calc((100dvh-116px)*1.18))]'
                 }`}
               >
-                <div className="w-full h-full flex flex-col items-center justify-between gap-2 min-h-0">
-                  {/* Top Bar above Board (Active Match / Replay / Learn only; idle board starts cleanly at top) */}
-                  {showingHistoryReplay && replayRecord ? (
-                    renderPlayerStrip(
-                      topColor === 'w' ? replayRecord.white : replayRecord.black,
-                      topColor,
-                      null
-                    )
-                  ) : showingActiveTable && activeTable ? (
-                    renderPlayerStrip(activeTable.seats[topColor], topColor, {
-                      baseMs: topColor === 'w' ? activeTable.clocks.whiteMs : activeTable.clocks.blackMs,
-                      lastTickAtMs: activeTable.clocks.lastTickAtMs,
-                      running:
-                        activeTable.status === 'active' &&
-                        activeTable.countdownMs <= 0 &&
-                        activeTable.turn === topColor,
-                      unlimited: activeTable.timeControl.initialMs === 0,
-                    })
-                  ) : null}
+                <div
+                  className="w-full h-full flex flex-col items-center gap-1.5 sm:gap-2 min-h-0 justify-start pt-10 md:pt-0 md:justify-between pb-[max(6px,env(safe-area-inset-bottom))] md:pb-0"
+                >
+                  {/* Narrow Mobile (<md) Compact Short Top Opponent Pill — Aligned cleanly with board */}
+                  {inMatchOrReplay && topHudData && (
+                    <div className="md:hidden w-full flex justify-start px-1.5 shrink-0">
+                      <MatchPlayerHud {...topHudData} variant="compact-pill" />
+                    </div>
+                  )}
 
-                  {/* Locked Royal Mahogany & Frosted Ivory 3D / 2.5D Chessboard — Flex-fills 100% available area */}
-                  <div className="w-full flex-1 min-h-0 relative">
+                  {/* Locked Royal Mahogany & Frosted Ivory 3D / 2.5D Chessboard */}
+                  <div
+                    className={`w-full min-h-0 relative ${
+                      inMatchOrReplay
+                        ? 'aspect-[1/1.16] max-h-[calc(100dvh-154px)] md:aspect-auto md:max-h-none md:flex-1'
+                        : 'aspect-[1/1.16] max-h-[calc(100dvh-176px)] md:aspect-auto md:max-h-none md:flex-1'
+                    }`}
+                  >
                     <ChessBoard3D
                       fen={displayedFen}
                       orientation={orientation}
@@ -743,114 +787,45 @@ export default function App() {
                             </button>
                           </div>
 
-                          {/* Bot Match Setup: Side + Difficulty Selectors */}
-                          <div className="rounded-lg border border-[#E4E0D8] bg-[#FAF9F6] p-3 flex flex-col gap-2">
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold text-[#1F1D1A]">
-                                {t.playPanel.boardPromptPlayTitle}
-                              </div>
-                              <div className="text-[11px] text-[#666057] mt-0.5">
-                                {t.playPanel.boardPromptPlaySub}
-                              </div>
-                            </div>
-                            <div className="grid grid-cols-3 gap-1.5">
-                              {(
-                                [
-                                  { id: 'white', label: t.common.white },
-                                  { id: 'black', label: t.common.black },
-                                  { id: 'random', label: t.common.auto },
-                                ] as const
-                              ).map((sideOpt) => {
-                                const isActive = quickSide === sideOpt.id;
-                                const sideCls =
-                                  sideOpt.id === 'white'
-                                    ? isActive
-                                      ? 'border-[#1F1A17] bg-[#FFFFFF] text-[#1F1A17] ring-2 ring-[#C89F3C]/55 shadow-xs'
-                                      : 'border-[#CFC5B4] bg-[#FFFFFF] text-[#3E352D] hover:bg-[#F7F3EA]'
-                                    : sideOpt.id === 'black'
-                                      ? isActive
-                                        ? 'border-[#140E0C] bg-[#1C1412] text-[#FBF4E4] ring-2 ring-[#C89F3C]/75 shadow-xs'
-                                        : 'border-[#433732] bg-[#3B312C] text-[#EAE2D6] hover:bg-[#2A221F]'
-                                      : isActive
-                                        ? 'border-[#A67F24] bg-[#D4A63B] text-[#1E1513] shadow-xs'
-                                        : 'border-[#D6C39E] bg-[#EFE4CC] text-[#6A573B] hover:bg-[#E7D8B8]';
-                                return (
-                                  <button
-                                    key={sideOpt.id}
-                                    type="button"
-                                    onClick={() => handleSelectQuickSide(sideOpt.id)}
-                                    className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors ${sideCls}`}
-                                  >
-                                    {sideOpt.id !== 'random' && (
-                                      <span className="w-3.5 h-3.5 inline-block shrink-0">
-                                        <ChessPieceSvg
-                                          type="k"
-                                          color={sideOpt.id === 'white' ? 'w' : 'b'}
-                                        />
-                                      </span>
-                                    )}
-                                    <span>{sideOpt.label}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                            <div className="grid grid-cols-3 gap-1.5">
-                              {(['novice', 'club', 'tactician'] as BotLevel[]).map((lvl) => {
-                                const active = quickOpponent === lvl;
-                                const btnFill =
-                                  lvl === 'novice'
-                                    ? active
-                                      ? 'border-[#1E665B] bg-[#267D6F] text-[#FDFBF7] shadow-xs'
-                                      : 'border-[#B9DBD4] bg-[#E3F2EE] text-[#1B5C52] hover:bg-[#D4EAE5]'
-                                    : lvl === 'club'
-                                      ? active
-                                        ? 'border-[#A96412] bg-[#C87A19] text-[#FDFBF7] shadow-xs'
-                                        : 'border-[#E6CFA6] bg-[#F8ECDA] text-[#8F530C] hover:bg-[#F2E0C4]'
-                                      : active
-                                        ? 'border-[#8A2226] bg-[#A82C31] text-[#FDFBF7] shadow-xs'
-                                        : 'border-[#E5BFC1] bg-[#F7E3E4] text-[#8A2226] hover:bg-[#F0D3D5]';
-                                return (
-                                  <button
-                                    key={lvl}
-                                    type="button"
-                                    aria-pressed={active}
-                                    onClick={() => setQuickOpponent(lvl)}
-                                    className={`py-2 px-2 rounded-lg border text-center text-xs font-semibold truncate transition-colors ${btnFill}`}
-                                  >
-                                    {lvl === 'novice'
-                                      ? t.playPanel.novice
-                                      : lvl === 'club'
-                                        ? t.playPanel.club
-                                        : t.playPanel.tactician}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          {/* Primary Actions: Play Now & Post Challenge */}
-                          <div className="grid grid-cols-2 gap-2">
+                          {/* Two Primary Match Mode Choices: Play with Bot (spotlights bottom dock) & Post Online Challenge */}
+                          <div className="flex flex-col gap-2.5">
                             <button
                               type="button"
                               onClick={() => {
                                 setBoardStartPromptOpen(false);
-                                client.openBotTable({
-                                  botLevel: quickOpponent,
-                                  timeControlId: quickClock,
-                                  sidePreference: quickSide,
-                                  rated: true,
-                                });
+                                triggerDockHighlight();
                               }}
-                              className="py-2.5 px-3 rounded-lg bg-[#1F6E4A] hover:bg-[#17573A] text-[#FBF4E4] text-xs font-semibold whitespace-nowrap transition-colors"
+                              className="w-full p-3.5 rounded-xl bg-[#216342] hover:bg-[#184D32] text-[#FDFBF7] text-left flex items-center gap-3 shadow-[0_6px_18px_rgba(33,99,66,0.22)] transition-all active:scale-[0.99]"
                             >
-                              {t.common.playNow}
+                              <span className="w-10 h-10 rounded-xl bg-white/14 border border-white/20 flex items-center justify-center shrink-0">
+                                <Bot className="w-5 h-5 text-[#FBF4E4]" />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-sm font-bold leading-tight">
+                                  {t.playPanel.boardPromptPlayTitle}
+                                </div>
+                                <div className="text-[11px] text-[#D7EDE0] mt-0.5 leading-snug">
+                                  {t.playPanel.boardPromptPlaySub}
+                                </div>
+                              </div>
                             </button>
+
                             <button
                               type="button"
                               onClick={() => openModal('challenge')}
-                              className="py-2.5 px-3 rounded-lg bg-[#1A1614] hover:bg-[#2F2825] text-[#FBF4E4] text-xs font-semibold whitespace-nowrap transition-colors"
+                              className="w-full p-3.5 rounded-xl bg-[#1E1513] hover:bg-[#2F2320] text-[#FBF4E4] text-left flex items-center gap-3 border border-[#D8B048]/35 shadow-[0_6px_18px_rgba(30,21,19,0.18)] transition-all active:scale-[0.99]"
                             >
-                              {t.common.postChallenge}
+                              <span className="w-10 h-10 rounded-xl bg-[#D8B048]/18 border border-[#D8B048]/40 flex items-center justify-center shrink-0">
+                                <Swords className="w-5 h-5 text-[#F3D27A]" />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-sm font-bold leading-tight">
+                                  {t.playPanel.boardPromptOnlineTitle}
+                                </div>
+                                <div className="text-[11px] text-[#D6C9B8] mt-0.5 leading-snug">
+                                  {t.playPanel.boardPromptOnlineSub}
+                                </div>
+                              </div>
                             </button>
                           </div>
                         </div>
@@ -858,103 +833,58 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Bottom Area below Board: Player Strip (in match/replay), Prompt (Learn), or Quick Match + Beginner Assist Dock (Idle Play) */}
-                  {showingHistoryReplay && replayRecord ? (
-                    renderPlayerStrip(
-                      bottomColor === 'w' ? replayRecord.white : replayRecord.black,
-                      bottomColor,
-                      null
-                    )
-                  ) : showingActiveTable && activeTable ? (
-                    renderPlayerStrip(activeTable.seats[bottomColor], bottomColor, {
-                      baseMs: bottomColor === 'w' ? activeTable.clocks.whiteMs : activeTable.clocks.blackMs,
-                      lastTickAtMs: activeTable.clocks.lastTickAtMs,
-                      running:
-                        activeTable.status === 'active' &&
-                        activeTable.countdownMs <= 0 &&
-                        activeTable.turn === bottomColor,
-                      unlimited: activeTable.timeControl.initialMs === 0,
-                    })
+                  {/* Bottom Area below Board: Narrow Mobile Compact Own Player Pill (always visible right under board) or QuickMatchDock */}
+                  {inMatchOrReplay && bottomHudData ? (
+                    <div className="md:hidden w-full flex justify-start px-1.5 shrink-0">
+                      <MatchPlayerHud {...bottomHudData} variant="compact-pill" />
+                    </div>
                   ) : isIdleHomeBoard ? (
-                    <QuickMatchDock
-                      t={t}
-                      selectedOpponent={quickOpponent}
-                      onSelectOpponent={setQuickOpponent}
-                      selectedSide={quickSide}
-                      onSelectSide={handleSelectQuickSide}
-                      selectedClock={quickClock}
-                      onSelectClock={setQuickClock}
-                      onStartMatch={client.openBotTable}
-                      showMoveGuides={showMoveGuides}
-                      onToggleMoveGuides={toggleMoveGuides}
-                      showThreatAlerts={showThreatAlerts}
-                      onToggleThreatAlerts={toggleThreatAlerts}
-                    />
+                    <div className="w-full px-1.5 md:px-0 shrink-0">
+                      <QuickMatchDock
+                        t={t}
+                        selectedOpponent={quickOpponent}
+                        onSelectOpponent={setQuickOpponent}
+                        selectedSide={quickSide}
+                        onSelectSide={handleSelectQuickSide}
+                        selectedClock={quickClock}
+                        onSelectClock={setQuickClock}
+                        onStartMatch={client.openBotTable}
+                        showMoveGuides={showMoveGuides}
+                        onToggleMoveGuides={toggleMoveGuides}
+                        showThreatAlerts={showThreatAlerts}
+                        onToggleThreatAlerts={toggleThreatAlerts}
+                        highlighted={dockHighlighted}
+                        onInteract={() => setDockHighlighted(false)}
+                      />
+                    </div>
                   ) : null}
                 </div>
               </section>
 
-              {/* Right Elevated Alabaster Control & Lobby Panel (Balanced 2-Column Partner) */}
-              <div
-                className={`w-full lg:w-[348px] xl:w-[360px] shrink-0 h-full min-h-0 overflow-hidden ${
-                  mobileDrawer === 'panel' ? 'flex' : 'hidden lg:flex'
-                }`}
-              >
-                <BoardSidePanel
-                  nav={nav}
-                  locale={locale}
-                  t={t}
-                  profile={client.profile}
-                  playerId={client.playerId}
-                  lobby={client.lobby}
-                  activeTable={showingActiveTable ? activeTable : null}
-                  activeRole={client.activeRole}
-                  viewPly={viewPly}
-                  onSetViewPly={setViewPly}
-                  showMoveGuides={showMoveGuides}
-                  onToggleMoveGuides={toggleMoveGuides}
-                  showThreatAlerts={showThreatAlerts}
-                  onToggleThreatAlerts={toggleThreatAlerts}
-                  onTriggerCoachHint={handleTriggerCoachHint}
-                  onUpdateName={client.updateDisplayName}
-                  onOpenModal={openModal}
-                  onChallengeOnlinePlayer={openDirectChallengeModal}
-                  onAcceptChallenge={client.acceptChallenge}
-                  onCancelChallenge={client.cancelChallenge}
-                  onDeclineChallenge={client.declineChallenge}
-                  onOpenBotTable={client.openBotTable}
-                  onWatchTable={(tableId) => client.joinTable(tableId)}
-                  onToggleTableSpectators={client.setTableSpectators}
-                  actionsDisabled={actionsLocked}
-                  onAction={client.sendTableAction}
-                  onNavigateRanks={() => handleNavChange('ranks')}
-                  onToast={client.showToast}
-                  onReturnToPlay={handleConfirmReturnToPlay}
-                  replayRecord={replayRecord}
-                  replayPly={replayPly}
-                  onSetReplayPly={setReplayPly}
-                  onExitReplay={() => {
-                    setReplayRecord(null);
-                    setMobileDrawer('board');
-                  }}
-                />
+              {/* Desktop (>=lg): Docked Right Elevated Alabaster Control & Lobby Panel */}
+              <div className="hidden lg:flex lg:w-[348px] xl:w-[360px] shrink-0 h-full min-h-0 overflow-hidden">
+                {renderSidePanel()}
               </div>
             </>
           )}
         </div>
       </main>
 
-      <MobileNavBar
-        nav={nav}
-        locale={locale}
-        t={t}
-        isBoardScreen={isBoardScreen}
-        mobileDrawer={mobileDrawer}
-        showingMovesOnMobile={showingActiveTable || showingHistoryReplay}
-        onNavChange={handleNavChange}
-        onChangeLocale={handleChangeLocale}
-        onToggleMobileDrawer={() => setMobileDrawer((d) => (d === 'board' ? 'panel' : 'board'))}
-      />
+      {/* Small/Medium (<lg): Retractable Right-Edge Control Panel (Both Lobby & In-Match; Moves capped <= 100vw) */}
+      {isBoardScreen && (
+        <MobilePanelOverlay
+          open={mobileDrawer === 'panel'}
+          label={mobilePanelLabel}
+          closeLabel={t.common.board}
+          badgeCount={mobilePanelBadgeCount}
+          highlightAlert={incomingDrawOfferAlert}
+          capToViewportWidth={showingActiveTable || showingHistoryReplay}
+          onOpen={() => setMobileDrawer('panel')}
+          onClose={() => setMobileDrawer('board')}
+        >
+          {renderSidePanel()}
+        </MobilePanelOverlay>
+      )}
 
       <ChallengeModal
         open={modalOpen}

@@ -1,9 +1,6 @@
 import {
   PlatformClient,
-  PlatformDataError,
-  PlatformDataTransportError,
   type GameDataRecord,
-  type GameDataSchema,
   type GameDataWriteReceipt,
   type PlatformClientOptions,
 } from '@randseed/server-sdk';
@@ -12,132 +9,38 @@ import {
   DEFAULT_STARTING_ELO,
   hydratePlayerProfile,
 } from '../../src/shared/league.ts';
-import type { ChessColor, GameStatus, RoomMode, TimeControlId } from '../../src/shared/types.ts';
+import { safeDataInt, safeDataToken, toSeatStatsKey } from '../../src/shared/seatKey.ts';
+import type {
+  ChessColor,
+  GameStatus,
+  RatingDeltaSummary,
+  RoomMode,
+  TimeControlId,
+} from '../../src/shared/types.ts';
+import {
+  CHESS_MATCH_RECORD_SCHEMA,
+  CHESS_MATCH_RECORDS_COLLECTION,
+  CHESS_SEAT_STATS_COLLECTION,
+  CHESS_SEAT_STATS_SCHEMA,
+  classifyDataError,
+  type ChessMatchRecordDoc,
+  type ChessSeatStatsDoc,
+  type MatchCompletionPersistenceResult,
+  type PersistenceOutcome,
+} from './chessDataSchema.ts';
 
-export const CHESS_MATCH_RECORDS_COLLECTION = 'chess_match_records';
-export const CHESS_SEAT_STATS_COLLECTION = 'chess_seat_stats';
-
-/**
- * Forward-only v1 schema for immutable completed match records in `platform.data`.
- * Contains strictly game-authored public match data (no profiles, principals, or secrets).
- */
-export const CHESS_MATCH_RECORD_SCHEMA: GameDataSchema = {
-  version: 1,
-  fields: {
-    matchId: 'string',
-    mode: 'string',
-    timeControlId: 'string',
-    status: 'string',
-    winnerColor: 'string',
-    plyCount: 'number',
-    rated: 'boolean',
-    completedAtMs: 'number',
-    finalFen: 'string',
-  },
-  indexes: ['mode', 'completedAtMs', 'timeControlId'],
-  compoundIndexes: [['mode', 'completedAtMs']],
+export {
+  CHESS_MATCH_RECORD_SCHEMA,
+  CHESS_MATCH_RECORDS_COLLECTION,
+  CHESS_SEAT_STATS_COLLECTION,
+  CHESS_SEAT_STATS_SCHEMA,
+  classifyDataError,
+  toSeatStatsKey,
+  type ChessMatchRecordDoc,
+  type ChessSeatStatsDoc,
+  type MatchCompletionPersistenceResult,
+  type PersistenceOutcome,
 };
-
-/**
- * Forward-only v1 schema for durable gameplay progression & rating counters in `platform.data`.
- * Keyed by opaque sanitized seat key; stores zero display names, principals, or PII.
- */
-export const CHESS_SEAT_STATS_SCHEMA: GameDataSchema = {
-  version: 1,
-  fields: {
-    seatKey: 'string',
-    elo: 'number',
-    peakElo: 'number',
-    seasonScore: 'number',
-    wins: 'number',
-    draws: 'number',
-    losses: 'number',
-    ratedGames: 'number',
-    currentStreak: 'number',
-    bestStreak: 'number',
-    lastMatchId: 'string',
-    updatedAtMs: 'number',
-  },
-  indexes: ['elo', 'seasonScore', 'updatedAtMs'],
-};
-
-export interface ChessMatchRecordDoc {
-  [key: string]: string | number | boolean;
-  matchId: string;
-  mode: RoomMode;
-  timeControlId: TimeControlId;
-  status: GameStatus;
-  winnerColor: 'w' | 'b' | 'draw';
-  plyCount: number;
-  rated: boolean;
-  completedAtMs: number;
-  finalFen: string;
-}
-
-export interface ChessSeatStatsDoc {
-  [key: string]: string | number | boolean;
-  seatKey: string;
-  elo: number;
-  peakElo: number;
-  seasonScore: number;
-  wins: number;
-  draws: number;
-  losses: number;
-  ratedGames: number;
-  currentStreak: number;
-  bestStreak: number;
-  lastMatchId: string;
-  updatedAtMs: number;
-}
-
-export interface PersistenceOutcome {
-  status: 'ready' | 'saved' | 'disabled' | 'unavailable' | 'conflict' | 'error';
-  durableSaved: boolean;
-  errorCode?: string;
-  matchRecordRevision?: number;
-}
-
-function safeToken(raw: string, maxLen: number): string {
-  const cleaned = raw.replace(/[^A-Za-z0-9._:-]/g, '_').slice(0, maxLen);
-  return cleaned.length > 0 ? cleaned : 'x';
-}
-
-function safeInt(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  const n = Math.trunc(value);
-  return Object.is(n, -0) || n === 0 ? 0 : n;
-}
-
-export function toSeatStatsKey(playerId: string): string {
-  return `seat_${safeToken(playerId, 56)}`;
-}
-
-export function classifyDataError(error: unknown): {
-  status: PersistenceOutcome['status'];
-  code: string;
-  retryable: boolean;
-} {
-  if (error instanceof PlatformDataError) {
-    if (error.code === 'GAME_DATA_DISABLED') {
-      return { status: 'disabled', code: 'GAME_DATA_DISABLED', retryable: false };
-    }
-    if (error.code === 'DATA_REVISION_CONFLICT') {
-      return { status: 'conflict', code: 'DATA_REVISION_CONFLICT', retryable: false };
-    }
-    if (
-      error.code === 'GAME_DATA_UNAVAILABLE' ||
-      error.code === 'GAME_DATA_SCOPE_UNAVAILABLE' ||
-      error.code === 'GAME_DATA_RETIRED'
-    ) {
-      return { status: 'unavailable', code: error.code, retryable: error.retryable };
-    }
-    return { status: 'error', code: error.code, retryable: error.retryable };
-  }
-  if (error instanceof PlatformDataTransportError) {
-    return { status: 'unavailable', code: error.code, retryable: false };
-  }
-  return { status: 'error', code: 'GAME_DATA_UNKNOWN_ERROR', retryable: false };
-}
 
 /**
  * Trusted Room-Server persistence adapter backed exclusively by `@randseed/server-sdk`
@@ -229,22 +132,22 @@ export class ChessPlatformDataStore {
     completedAtMs: number;
     white: { playerId: string; kind: 'human' | 'bot'; elo: number };
     black: { playerId: string; kind: 'human' | 'bot'; elo: number };
-  }): Promise<PersistenceOutcome> {
+  }): Promise<MatchCompletionPersistenceResult> {
     const schemaCheck = await this.ensureSchemas();
     if (schemaCheck.status !== 'ready') {
-      return schemaCheck;
+      return { ...schemaCheck, settledSeatStats: {}, settlements: [] };
     }
 
-    const safeMatchId = safeToken(params.matchId, 64);
+    const safeMatchId = safeDataToken(params.matchId, 64);
     const matchDoc: ChessMatchRecordDoc = {
       matchId: safeMatchId,
       mode: params.mode,
       timeControlId: params.timeControlId,
       status: params.status,
       winnerColor: params.winner ?? 'draw',
-      plyCount: safeInt(params.plyCount),
+      plyCount: safeDataInt(params.plyCount),
       rated: Boolean(params.rated),
-      completedAtMs: safeInt(params.completedAtMs),
+      completedAtMs: safeDataInt(params.completedAtMs),
       finalFen: params.finalFen.slice(0, 128),
     };
 
@@ -276,7 +179,13 @@ export class ChessPlatformDataStore {
           continue;
         }
         if (info.status === 'disabled') this.permanentlyDisabled = true;
-        return { status: info.status, durableSaved: false, errorCode: info.code };
+        return {
+          status: info.status,
+          durableSaved: false,
+          errorCode: info.code,
+          settledSeatStats: {},
+          settlements: [],
+        };
       }
     }
 
@@ -301,6 +210,9 @@ export class ChessPlatformDataStore {
       },
     ];
 
+    const settledSeatStats: Record<string, ChessSeatStatsDoc> = {};
+    const settlements: RatingDeltaSummary[] = [];
+
     for (const p of participants) {
       if (p.seat.kind !== 'human') continue;
       const seatRes = await this.settleHumanSeatWithCas({
@@ -311,10 +223,16 @@ export class ChessPlatformDataStore {
         opponentElo: p.opponent.elo,
         isBotOpponent: p.opponent.kind === 'bot',
         rated: params.rated,
-        completedAtMs: safeInt(params.completedAtMs),
+        completedAtMs: safeDataInt(params.completedAtMs),
       });
-      if (!seatRes.durableSaved) {
-        return seatRes;
+      if (!seatRes.outcome.durableSaved) {
+        return { ...seatRes.outcome, settledSeatStats, settlements };
+      }
+      if (seatRes.stats) {
+        settledSeatStats[p.seat.playerId] = seatRes.stats;
+      }
+      if (seatRes.delta) {
+        settlements.push(seatRes.delta);
       }
     }
 
@@ -322,7 +240,45 @@ export class ChessPlatformDataStore {
       status: 'saved',
       durableSaved: true,
       ...(matchRecordRevision !== undefined ? { matchRecordRevision } : {}),
+      settledSeatStats,
+      settlements,
     };
+  }
+
+  async queryLeaderboard(
+    sortBy: 'elo' | 'seasonScore' = 'elo',
+    limit = 35
+  ): Promise<{
+    outcome: PersistenceOutcome;
+    items: ChessSeatStatsDoc[];
+  }> {
+    const schemaCheck = await this.ensureSchemas();
+    if (schemaCheck.status !== 'ready') {
+      return { outcome: schemaCheck, items: [] };
+    }
+    try {
+      const safeLimit = Math.min(100, Math.max(1, Math.trunc(limit)));
+      const orderField = sortBy === 'seasonScore' ? 'seasonScore' : 'elo';
+      const res = await this.platform.data.query<ChessSeatStatsDoc>({
+        collection: CHESS_SEAT_STATS_COLLECTION,
+        orderBy: { field: orderField, direction: 'desc' },
+        limit: safeLimit,
+      });
+      const items: ChessSeatStatsDoc[] = [];
+      for (const rec of res.items) {
+        if (!rec.deleted && rec.value && typeof rec.value.seatKey === 'string') {
+          items.push(rec.value);
+        }
+      }
+      return { outcome: { status: 'ready', durableSaved: false }, items };
+    } catch (error) {
+      const info = classifyDataError(error);
+      if (info.status === 'disabled') this.permanentlyDisabled = true;
+      return {
+        outcome: { status: info.status, durableSaved: false, errorCode: info.code },
+        items: [],
+      };
+    }
   }
 
   async queryRecentMatches(limit = 20): Promise<{
@@ -360,7 +316,11 @@ export class ChessPlatformDataStore {
     isBotOpponent: boolean;
     rated: boolean;
     completedAtMs: number;
-  }): Promise<PersistenceOutcome> {
+  }): Promise<{
+    outcome: PersistenceOutcome;
+    stats: ChessSeatStatsDoc | null;
+    delta: RatingDeltaSummary | null;
+  }> {
     const seatKey = toSeatStatsKey(params.playerId);
 
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -373,19 +333,27 @@ export class ChessPlatformDataStore {
       } catch (error) {
         const info = classifyDataError(error);
         if (info.status === 'disabled') this.permanentlyDisabled = true;
-        return { status: info.status, durableSaved: false, errorCode: info.code };
+        return {
+          outcome: { status: info.status, durableSaved: false, errorCode: info.code },
+          stats: null,
+          delta: null,
+        };
       }
 
       // Already settled durably for this exact matchId — idempotent no-op
       if (existing && !existing.deleted && existing.value?.lastMatchId === params.matchId) {
-        return { status: 'saved', durableSaved: true };
+        return {
+          outcome: { status: 'saved', durableSaved: true },
+          stats: existing.value,
+          delta: null,
+        };
       }
 
       const prev = existing && !existing.deleted ? existing.value : null;
       const expectedRevision = existing ? existing.revision : 0;
 
       const baseProfile = hydratePlayerProfile({
-        playerId: seatKey,
+        playerId: params.playerId,
         displayName: seatKey,
         elo: prev?.elo ?? DEFAULT_STARTING_ELO,
         peakElo: prev?.peakElo ?? DEFAULT_STARTING_ELO,
@@ -399,7 +367,7 @@ export class ChessPlatformDataStore {
         updatedAt: prev?.updatedAtMs ?? params.completedAtMs,
       });
 
-      const { nextProfile } = calculatePlayerSettlement({
+      const { nextProfile, summary } = calculatePlayerSettlement({
         profile: baseProfile,
         color: params.color,
         opponentElo: params.opponentElo,
@@ -410,28 +378,32 @@ export class ChessPlatformDataStore {
 
       const nextDoc: ChessSeatStatsDoc = {
         seatKey,
-        elo: safeInt(nextProfile.elo),
-        peakElo: safeInt(nextProfile.peakElo),
-        seasonScore: safeInt(nextProfile.seasonScore),
-        wins: safeInt(nextProfile.wins),
-        draws: safeInt(nextProfile.draws),
-        losses: safeInt(nextProfile.losses),
-        ratedGames: safeInt(nextProfile.ratedGamesCount),
-        currentStreak: safeInt(nextProfile.currentStreak),
-        bestStreak: safeInt(nextProfile.bestStreak),
+        elo: safeDataInt(nextProfile.elo),
+        peakElo: safeDataInt(nextProfile.peakElo),
+        seasonScore: safeDataInt(nextProfile.seasonScore),
+        wins: safeDataInt(nextProfile.wins),
+        draws: safeDataInt(nextProfile.draws),
+        losses: safeDataInt(nextProfile.losses),
+        ratedGames: safeDataInt(nextProfile.ratedGamesCount),
+        currentStreak: safeDataInt(nextProfile.currentStreak),
+        bestStreak: safeDataInt(nextProfile.bestStreak),
         lastMatchId: params.matchId,
-        updatedAtMs: safeInt(params.completedAtMs),
+        updatedAtMs: safeDataInt(params.completedAtMs),
       };
 
       try {
         await this.platform.data.put<ChessSeatStatsDoc>({
-          idempotencyKey: `settle:${safeToken(params.matchId, 48)}:${safeToken(seatKey, 40)}:r${expectedRevision}`,
+          idempotencyKey: `settle:${safeDataToken(params.matchId, 48)}:${safeDataToken(seatKey, 40)}:r${expectedRevision}`,
           collection: CHESS_SEAT_STATS_COLLECTION,
           id: seatKey,
           expectedRevision,
           value: nextDoc,
         });
-        return { status: 'saved', durableSaved: true };
+        return {
+          outcome: { status: 'saved', durableSaved: true },
+          stats: nextDoc,
+          delta: summary,
+        };
       } catch (error) {
         const info = classifyDataError(error);
         if (info.status === 'conflict' && attempt < 2) {
@@ -439,11 +411,19 @@ export class ChessPlatformDataStore {
           continue;
         }
         if (info.status === 'disabled') this.permanentlyDisabled = true;
-        return { status: info.status, durableSaved: false, errorCode: info.code };
+        return {
+          outcome: { status: info.status, durableSaved: false, errorCode: info.code },
+          stats: null,
+          delta: null,
+        };
       }
     }
 
-    return { status: 'conflict', durableSaved: false, errorCode: 'DATA_REVISION_CONFLICT' };
+    return {
+      outcome: { status: 'conflict', durableSaved: false, errorCode: 'DATA_REVISION_CONFLICT' },
+      stats: null,
+      delta: null,
+    };
   }
 }
 

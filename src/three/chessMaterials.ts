@@ -20,6 +20,7 @@ export interface ChessMaterialBundle {
   whitePieceMaterial: THREE.MeshPhysicalMaterial;
   whiteTopCapMaterial: THREE.MeshPhysicalMaterial;
   whiteCrownVelvetMaterial: THREE.MeshStandardMaterial;
+  trayVelvetMaterial: THREE.MeshStandardMaterial;
   whiteCollarMaterial: THREE.MeshStandardMaterial;
   whiteCreaseMaterial: THREE.MeshStandardMaterial;
   whiteFeltMaterial: THREE.MeshStandardMaterial;
@@ -734,25 +735,25 @@ export function createChessMaterials(maxAnisotropy: number): ChessMaterialBundle
     envMapIntensity: 0.3,
   });
 
-  // Deep Royal Crimson-Velvet Recessed Crown Cushion (visible looking down into White Queen/King/Rook tops!)
+  // Deep Royal Crimson-Velvet Recessed Crown Cushion (contrasts sharply inside White Queen/King crowns!)
   const whiteCrownVelvetMaterial = new THREE.MeshStandardMaterial({
-    color: 0x6b221a,
-    roughness: 0.92,
+    color: 0x8a1d17,
+    roughness: 0.86,
     metalness: 0.0,
   });
 
   const whiteCollarMaterial = new THREE.MeshStandardMaterial({
-    color: 0x926520,
-    roughness: 0.34,
-    metalness: 0.76,
-    envMapIntensity: 0.82,
+    color: 0xc28d2c,
+    roughness: 0.28,
+    metalness: 0.8,
+    envMapIntensity: 0.92,
   });
 
   const whiteCreaseMaterial = new THREE.MeshStandardMaterial({
-    color: 0x4b311d,
-    roughness: 0.78,
-    metalness: 0.1,
-    envMapIntensity: 0.24,
+    color: 0x321c0e,
+    roughness: 0.74,
+    metalness: 0.08,
+    envMapIntensity: 0.2,
   });
 
   const whiteFeltMaterial = new THREE.MeshStandardMaterial({
@@ -767,11 +768,11 @@ export function createChessMaterials(maxAnisotropy: number): ChessMaterialBundle
     map: ebonyTex.albedo,
     bumpMap: ebonyTex.bump,
     bumpScale: 0.045,
-    roughness: 0.42,
+    roughness: 0.4,
     metalness: 0.08,
-    clearcoat: 0.32,
-    clearcoatRoughness: 0.28,
-    envMapIntensity: 0.65,
+    clearcoat: 0.34,
+    clearcoatRoughness: 0.26,
+    envMapIntensity: 0.7,
   });
 
   // Overhead-Readable Carved Ebony & Gold Rosette Top Cap Material
@@ -780,29 +781,37 @@ export function createChessMaterials(maxAnisotropy: number): ChessMaterialBundle
     map: ebonyRosette.albedo,
     bumpMap: ebonyRosette.bump,
     bumpScale: 0.055,
-    roughness: 0.44,
-    metalness: 0.12,
-    clearcoat: 0.22,
-    envMapIntensity: 0.65,
+    roughness: 0.42,
+    metalness: 0.14,
+    clearcoat: 0.24,
+    envMapIntensity: 0.7,
   });
 
-  // Deep Velvet Crown Cushion inside Black Queen/King/Rook crowns
+  // Rich Crimson Velvet Crown Cushion inside Black Queen/King crowns for crisp top-down separation
   const blackCrownVelvetMaterial = new THREE.MeshStandardMaterial({
-    color: 0x4a1612,
+    color: 0x7d1b16,
+    roughness: 0.85,
+    metalness: 0.0,
+  });
+
+  // Deep Wine-Mahogany Velvet Lining dedicated to outer captured-piece trays
+  const trayVelvetMaterial = new THREE.MeshStandardMaterial({
+    color: 0x4f1713,
     roughness: 0.9,
     metalness: 0.0,
   });
 
   const blackCollarMaterial = new THREE.MeshStandardMaterial({
-    color: 0xe2bc56,
-    roughness: 0.22,
+    color: 0xf0cf6d,
+    roughness: 0.2,
     metalness: 0.9,
+    envMapIntensity: 1.0,
   });
 
   const blackCreaseMaterial = new THREE.MeshStandardMaterial({
-    color: 0xc29c42,
-    roughness: 0.34,
-    metalness: 0.78,
+    color: 0xd6ae4a,
+    roughness: 0.3,
+    metalness: 0.8,
   });
 
   const blackFeltMaterial = new THREE.MeshStandardMaterial({
@@ -938,6 +947,7 @@ export function createChessMaterials(maxAnisotropy: number): ChessMaterialBundle
     whitePieceMaterial,
     whiteTopCapMaterial,
     whiteCrownVelvetMaterial,
+    trayVelvetMaterial,
     whiteCollarMaterial,
     whiteCreaseMaterial,
     whiteFeltMaterial,
@@ -979,6 +989,7 @@ export function createChessMaterials(maxAnisotropy: number): ChessMaterialBundle
       whitePieceMaterial.dispose();
       whiteTopCapMaterial.dispose();
       whiteCrownVelvetMaterial.dispose();
+      trayVelvetMaterial.dispose();
       whiteCollarMaterial.dispose();
       whiteCreaseMaterial.dispose();
       whiteFeltMaterial.dispose();

@@ -107,7 +107,7 @@ function getLockedCameraPosition(
 
   const tanV = Math.tan(THREE.MathUtils.degToRad(fovDeg) * 0.5);
   const tanH = tanV * Math.max(0.5, aspect);
-  const fillRatio = isMobile25D ? 0.985 : 0.975;
+  const fillRatio = isMobile25D ? 1.015 : 0.975;
 
   let minDist = 10.2;
   const rel = new THREE.Vector3();
