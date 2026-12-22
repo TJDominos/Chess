@@ -85,6 +85,8 @@ export interface AuthoritativeChessState {
     lastElapsedSeconds: number;
     /** Last host-supplied `serverTimeMs` (0 if none received yet). */
     lastServerTimeMs: number;
+    /** Whether the immediately preceding tick carried a valid `serverTimeMs` sample. */
+    prevTickHadServerTime?: boolean;
     /** Authoritative `serverTimeMs` deadline for the active turn, or null if untimed/paused. */
     turnDeadlineServerMs: number | null;
   };

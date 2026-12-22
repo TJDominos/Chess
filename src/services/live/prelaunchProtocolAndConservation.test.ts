@@ -353,10 +353,10 @@ test('Suite 6: package.json / package-lock.json SDK parity and built artifacts c
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
 
-  assert.equal(pkg.dependencies['@randseed/game-sdk'], '0.16.6');
-  assert.equal(lock.packages['node_modules/@randseed/game-sdk']?.version, '0.16.6');
+  assert.equal(pkg.dependencies['@randseed/game-sdk'], '0.17.0');
+  assert.equal(lock.packages['node_modules/@randseed/game-sdk']?.version, '0.17.0');
 
-  const expectedServerCommit = '55ca4b624104806e610777e49547b53748e4e1f2';
+  const expectedServerCommit = '7224e6c56ab4339c998539ac93709d30d8db5dc0';
   const pkgServerSpec = String(pkg.dependencies['@randseed/server-sdk'] ?? '');
   const lockServerResolved = String(
     lock.packages['node_modules/@randseed/server-sdk']?.resolved ?? ''

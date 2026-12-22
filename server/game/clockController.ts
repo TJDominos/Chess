@@ -98,9 +98,13 @@ export function advanceAuthoritativeClock(
   const tc = TIME_CONTROLS[state.timeControlId];
   const hasServerTime = isValidServerTimeMs(ctx.serverTimeMs);
   const prevServerTimeMs = state.clocks.lastServerTimeMs;
+  const canDiffServerTime =
+    hasServerTime &&
+    isValidServerTimeMs(prevServerTimeMs) &&
+    state.clocks.prevTickHadServerTime === true;
 
   let deltaSec: number;
-  if (hasServerTime && isValidServerTimeMs(prevServerTimeMs)) {
+  if (canDiffServerTime) {
     const deltaMs = Math.max(0, ctx.serverTimeMs! - prevServerTimeMs);
     deltaSec = deltaMs / 1000;
   } else {
@@ -108,6 +112,7 @@ export function advanceAuthoritativeClock(
   }
 
   state.clocks.lastElapsedSeconds = ctx.elapsedSeconds;
+  state.clocks.prevTickHadServerTime = hasServerTime;
   if (hasServerTime) {
     state.clocks.lastServerTimeMs = ctx.serverTimeMs!;
   }

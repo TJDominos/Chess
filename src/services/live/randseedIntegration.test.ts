@@ -86,10 +86,10 @@ function makeSnapshot(wire: AuthoritativeWireState, tick = 10, players?: RoomPla
   };
 }
 
-test('inspectRandseedPlatform reports exact installed 0.16.6 version and fails closed without host metadata', () => {
+test('inspectRandseedPlatform reports exact installed 0.17.0 version and fails closed without host metadata', () => {
   const status = inspectRandseedPlatform();
-  assert.equal(status.sdkVersion, '0.16.6');
-  assert.equal(RANDSEED_GAME_SDK_VERSION, '0.16.6');
+  assert.equal(status.sdkVersion, '0.17.0');
+  assert.equal(RANDSEED_GAME_SDK_VERSION, '0.17.0');
   assert.equal(status.gameId, null);
   assert.equal(status.bridgeActive, false);
   assert.equal(status.runtimeConnected, false);

@@ -13,7 +13,7 @@ import type {
 } from '../../shared/types';
 
 export interface RandseedShellStatus {
-  sdkVersion: '0.16.6';
+  sdkVersion: '0.17.0';
   mode: BackendMode;
   embedded: boolean;
   runtimeConnected: boolean;

@@ -150,7 +150,7 @@ export interface RandseedRoomAdapterCallbacks {
 }
 
 /**
- * Single-snapshot wrapper over `@randseed/game-sdk@0.16.6` `RoomClient`:
+ * Single-snapshot wrapper over `@randseed/game-sdk@0.17.0` `RoomClient`:
  * - UI & submissions share the exact same `RoomSnapshot`; never caches/overwrites `expectedTick`
  *   and never polls raw `/api/room/:roomId/state` to mutate actionable state.
  * - Attaches 1-128 byte ASCII `[A-Za-z0-9._:-]` `data.actionGuard` ONLY to guarded actions
@@ -197,7 +197,7 @@ export class RandseedRoomSessionAdapter {
             this.terminalClosed = true;
             this.awaitingFreshSnapshot = true;
             this.setPendingAction(null);
-          } else if (status !== 'connected') {
+          } else if (status === 'reconnecting' || status === 'matching' || status === 'idle') {
             this.awaitingFreshSnapshot = true;
             this.setPendingAction(null);
           }
@@ -324,7 +324,8 @@ export class RandseedRoomSessionAdapter {
 
     this.setPendingAction(firstActionId);
     try {
-      return await this.roomClient.sendAction(firstPayload, firstActionId);
+      const receipt = await this.roomClient.sendAction(firstPayload, firstActionId);
+      return this.verifyActionReceipt(receipt, firstActionId);
     } catch (error) {
       const reconciledGuard = canRetryStaleTickAction({
         error,
@@ -344,16 +345,31 @@ export class RandseedRoomSessionAdapter {
       if (reconciledGuard) {
         const retryActionId = createScopedActionId();
         this.setPendingAction(retryActionId);
-        return await this.roomClient.sendAction(
+        const retryReceipt = await this.roomClient.sendAction(
           this.serializePayload(action, reconciledGuard),
           retryActionId
         );
+        return this.verifyActionReceipt(retryReceipt, retryActionId);
       }
 
       throw error;
     } finally {
       this.setPendingAction(null);
     }
+  }
+
+  private verifyActionReceipt(
+    receipt: RoomActionReceipt,
+    expectedActionId: string
+  ): RoomActionReceipt {
+    if (receipt.actionId && receipt.actionId !== expectedActionId) {
+      return {
+        ...receipt,
+        status: 'unresolved',
+        code: 'ACTION_RECEIPT_MISMATCH',
+      };
+    }
+    return receipt;
   }
 
   async readyForNextMatch(): Promise<RoomReadyReceipt> {
@@ -432,7 +448,11 @@ export class RandseedRoomSessionAdapter {
     }
     this.latestSnapshot = snapshot;
     this.latestState = validatedState;
-    if (this.roomClient.status === 'connected') {
+    if (
+      this.roomClient.status === 'connected' ||
+      this.roomClient.status === 'connecting' ||
+      this.roomClient.status === 'reconnecting'
+    ) {
       this.awaitingFreshSnapshot = false;
     }
     this.callbacks.onValidatedState?.(validatedState, snapshot);

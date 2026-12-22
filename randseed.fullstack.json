@@ -1,6 +1,6 @@
 {
   "backend": {
-    "runtime": "nodejs-22",
+    "runtime": "nodejs",
     "entrypoint": "server.mjs"
   }
 }

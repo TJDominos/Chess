@@ -34,7 +34,8 @@ interface MatchInbox {
   seatHydrations: SeatHydrationJobResult[];
   leaderboardUpdates: LeaderboardJobResult[];
   settlement: SettlementJobResult | null;
-  inFlightSeats: Set<string>;
+  inFlightSeats: Map<string, number>;
+  seatGenerations: Map<string, number>;
   inFlightLeaderboard: Set<'elo' | 'seasonScore'>;
   settlementScheduled: boolean;
 }
@@ -83,13 +84,27 @@ export class RoomAsyncWorker {
         seatHydrations: [],
         leaderboardUpdates: [],
         settlement: null,
-        inFlightSeats: new Set(),
+        inFlightSeats: new Map(),
+        seatGenerations: new Map(),
         inFlightLeaderboard: new Set(),
         settlementScheduled: false,
       };
       this.inboxes.set(matchId, inbox);
     }
     return inbox;
+  }
+
+  /**
+   * Advances a player's membership generation within a match (called on leave/join)
+   * so any older slow read from before departure is discarded on completion.
+   */
+  bumpSeatGeneration(matchId: string, playerId: string): number {
+    const inbox = this.getOrCreateInbox(matchId);
+    const nextGen = (inbox.seatGenerations.get(playerId) ?? 0) + 1;
+    inbox.seatGenerations.set(playerId, nextGen);
+    inbox.inFlightSeats.delete(playerId);
+    inbox.seatHydrations = inbox.seatHydrations.filter((item) => item.playerId !== playerId);
+    return nextGen;
   }
 
   private track(promise: Promise<void>): void {
@@ -131,7 +146,8 @@ export class RoomAsyncWorker {
   ): void {
     if (!playerId) return;
     const inbox = this.getOrCreateInbox(matchId);
-    if (inbox.inFlightSeats.has(playerId)) return;
+    const generation = inbox.seatGenerations.get(playerId) ?? 0;
+    if (inbox.inFlightSeats.get(playerId) === generation) return;
 
     if (!options?.force && this.seatStatsCache.has(playerId)) {
       inbox.seatHydrations.push({
@@ -142,10 +158,13 @@ export class RoomAsyncWorker {
       return;
     }
 
-    inbox.inFlightSeats.add(playerId);
+    inbox.inFlightSeats.set(playerId, generation);
     const job = this.dataStore
       .readSeatStats(playerId)
       .then((res) => {
+        if ((inbox.seatGenerations.get(playerId) ?? 0) !== generation) {
+          return;
+        }
         const stats = res.record && !res.record.deleted ? res.record.value : null;
         if (res.outcome.status === 'ready' && stats) {
           this.seatStatsCache.set(playerId, stats);
@@ -157,6 +176,9 @@ export class RoomAsyncWorker {
         });
       })
       .catch(() => {
+        if ((inbox.seatGenerations.get(playerId) ?? 0) !== generation) {
+          return;
+        }
         inbox.seatHydrations.push({
           playerId,
           outcome: { status: 'error', durableSaved: false, errorCode: 'TRANSPORT_ERROR' },
@@ -164,7 +186,9 @@ export class RoomAsyncWorker {
         });
       })
       .finally(() => {
-        inbox.inFlightSeats.delete(playerId);
+        if (inbox.inFlightSeats.get(playerId) === generation) {
+          inbox.inFlightSeats.delete(playerId);
+        }
       });
 
     this.track(job);

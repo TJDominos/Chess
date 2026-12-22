@@ -26,11 +26,12 @@ import type { RandseedShellStatus } from '../contracts/chessBackendContract';
 import { soundEngine } from '../sound';
 import { resolveRoomBaseUrl } from './roomLifecycleGuard';
 
-export const RANDSEED_GAME_SDK_VERSION = '0.16.6' as const;
+export const RANDSEED_GAME_SDK_VERSION = '0.17.0' as const;
 
 let runtimeClientInstance: RuntimeClient | null = null;
 let runtimeAudioBound = false;
 let handshakeComplete = false;
+let runtimeUnavailableReason: string | null = null;
 let uiPlayableReady = false;
 let readySignaled = false;
 
@@ -39,6 +40,16 @@ const TRUSTED_SHELL_ORIGINS = new Set([
   'https://dev.randseed.org',
   'https://test.randseed.org',
 ]);
+
+/**
+ * Checks whether the RandSeed Player Shell injected the v1 document channel
+ * (`window.__randseedRuntimeV1`) without ever accessing parent or top windows.
+ */
+export function hasRandseedDocumentChannel(): boolean {
+  if (typeof window === 'undefined') return false;
+  const hostChannel = (window as unknown as { __randseedRuntimeV1?: unknown }).__randseedRuntimeV1;
+  return Boolean(hostChannel);
+}
 
 export function resolveTrustedShellOrigin(): string | null {
   try {
@@ -92,9 +103,19 @@ function trySignalMarkReady(): void {
   }
 }
 
+function extractRuntimeErrorCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && code.length > 0) return code;
+  }
+  if (error instanceof Error && error.message) return error.message;
+  return 'HOST_UNAVAILABLE';
+}
+
 /**
- * Inspects canonical `@randseed/game-sdk@0.16.6` platform configuration.
- * Never invents or substitutes a hardcoded fallback Game ID.
+ * Inspects canonical `@randseed/game-sdk@0.17.0` platform configuration.
+ * Never invents or substitutes a hardcoded fallback Game ID, and never accesses
+ * `window.parent` or `window.top`.
  */
 export function inspectRandseedPlatform(): RandseedShellStatus {
   let gameId: string | null = null;
@@ -104,8 +125,8 @@ export function inspectRandseedPlatform(): RandseedShellStatus {
     gameId = null;
   }
   const hostOrigin = resolveTrustedShellOrigin();
-  const inIframe = typeof window !== 'undefined' && window.parent !== window;
-  const embedded = inIframe && Boolean(hostOrigin || gameId);
+  const hasChannel = hasRandseedDocumentChannel();
+  const embedded = hasChannel || Boolean(hostOrigin && gameId);
 
   return {
     sdkVersion: RANDSEED_GAME_SDK_VERSION,
@@ -118,6 +139,10 @@ export function inspectRandseedPlatform(): RandseedShellStatus {
   };
 }
 
+export function getRandseedRuntimeUnavailableReason(): string | null {
+  return runtimeUnavailableReason;
+}
+
 function applyRuntimeAudioState(state: GameRuntimeState): void {
   if (state?.sound && typeof state.sound.muted === 'boolean') {
     soundEngine.setMuted(state.sound.muted);
@@ -126,22 +151,30 @@ function applyRuntimeAudioState(state: GameRuntimeState): void {
 
 export interface InitRandseedRuntimeCallbacks {
   onConnected?: (state: GameRuntimeState, capabilities: RuntimeCapability[]) => void;
+  onUnavailable?: (reasonCode: string) => void;
   onSyncStatusChanged?: (event: SaveSyncEvent) => void;
 }
 
 /**
- * Connects `@randseed/game-sdk@0.16.6` `RuntimeClient` inside the Player Shell.
- * Keeps `readinessMode: 'game'` and defers `markReady()` until `signalRandseedGameReady()`
- * confirms the first playable screen can accept input.
+ * Connects `@randseed/game-sdk@0.17.0` `RuntimeClient` via the document channel.
+ * Keeps `readinessMode: 'game'` and defers `markReady()` until `connect()` resolves
+ * and `signalRandseedGameReady()` confirms the first playable screen can accept input.
+ * Treats `HOST_UNAVAILABLE` and host refusal as live unavailability without throwing.
  */
 export function initRandseedRuntime(
   callbacks?: InitRandseedRuntimeCallbacks
 ): RuntimeClient | null {
-  if (typeof window === 'undefined' || window.parent === window) {
+  if (typeof window === 'undefined') {
     return null;
   }
 
   const hostOrigin = resolveTrustedShellOrigin() ?? undefined;
+  const hasChannel = hasRandseedDocumentChannel();
+  if (!hasChannel && !hostOrigin) {
+    runtimeUnavailableReason = 'HOST_UNAVAILABLE';
+    callbacks?.onUnavailable?.('HOST_UNAVAILABLE');
+    return null;
+  }
 
   if (!runtimeClientInstance) {
     try {
@@ -155,6 +188,7 @@ export function initRandseedRuntime(
         },
       });
       runtimeClientInstance = runtime;
+      runtimeUnavailableReason = null;
 
       if (callbacks?.onSyncStatusChanged) {
         runtime.storage.onSyncStatusChanged(callbacks.onSyncStatusChanged);
@@ -171,14 +205,21 @@ export function initRandseedRuntime(
             if (runtimeClientInstance !== runtime) return;
             applyRuntimeAudioState(initialState);
             handshakeComplete = true;
+            runtimeUnavailableReason = null;
             callbacks?.onConnected?.(initialState, runtime.getCapabilities());
             trySignalMarkReady();
           })
-          .catch(() => {
-            // Running outside RandSeed Player Shell handshake
+          .catch((error: unknown) => {
+            if (runtimeClientInstance !== runtime) return;
+            handshakeComplete = false;
+            const code = extractRuntimeErrorCode(error);
+            runtimeUnavailableReason = code;
+            callbacks?.onUnavailable?.(code);
           });
       }
-    } catch {
+    } catch (error: unknown) {
+      runtimeUnavailableReason = extractRuntimeErrorCode(error);
+      callbacks?.onUnavailable?.(runtimeUnavailableReason);
       return null;
     }
   }
@@ -202,6 +243,7 @@ export function disposeRandseedRuntime(): void {
   runtimeClientInstance = null;
   runtimeAudioBound = false;
   handshakeComplete = false;
+  runtimeUnavailableReason = null;
   uiPlayableReady = false;
   readySignaled = false;
 }
@@ -229,7 +271,7 @@ export function signalRandseedGameReady(): void {
 }
 
 export async function refreshRandseedRoomSession(): Promise<RuntimeRoomSessionRefreshResult> {
-  if (!runtimeClientInstance) {
+  if (!runtimeClientInstance || !handshakeComplete) {
     return { renewed: false };
   }
   try {
@@ -256,32 +298,42 @@ export async function setRandseedRuntimeMuted(muted: boolean): Promise<void> {
   try {
     await runtimeClientInstance.request('sound.setMuted', { muted });
   } catch {
-    // Ignore outside Player Shell
+    // Handle CAPABILITY_UNAVAILABLE or host refusal cleanly
   }
 }
 
 /**
- * Reads cloud progress via `runtime.storage.getProgress` ONLY when the host explicitly
- * advertises `storage.getProgress` (unavailable in Sandbox).
+ * Reads cloud progress via `runtime.storage.getProgress` ONLY when the connected host
+ * explicitly advertises `storage.getProgress` (unavailable in Sandbox).
  */
 export async function loadRandseedProgress<T extends JsonValue>(
   slotId: SaveSlotId = 'auto'
 ): Promise<SaveEnvelope<T> | null> {
   if (!runtimeClientInstance || !handshakeComplete) return null;
   if (!hasRandseedCapability('storage.getProgress')) return null;
-  return runtimeClientInstance.storage.getProgress<T>({ slotId });
+  try {
+    return (await runtimeClientInstance.storage.getProgress({
+      slotId,
+    })) as SaveEnvelope<T> | null;
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Saves cloud progress via `runtime.storage.saveProgress` ONLY when the host explicitly
- * advertises `storage.saveProgress` (unavailable in Sandbox).
+ * Saves cloud progress via `runtime.storage.saveProgress` ONLY when the connected host
+ * explicitly advertises `storage.saveProgress` (unavailable in Sandbox).
  */
 export async function saveRandseedProgress<T extends JsonValue>(
   input: SaveProgressInput<T>
 ): Promise<SaveProgressResult | null> {
   if (!runtimeClientInstance || !handshakeComplete) return null;
   if (!hasRandseedCapability('storage.saveProgress')) return null;
-  return runtimeClientInstance.storage.saveProgress<T>(input);
+  try {
+    return await runtimeClientInstance.storage.saveProgress(input);
+  } catch {
+    return null;
+  }
 }
 
 export async function queryRandseedArchiveHistory(

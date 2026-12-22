@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "capabilities": [
+    "room",
+    "sdk",
+    "persistence",
+    "statistics"
+  ],
+  "scenarios": [
+    "cold-start",
+    "multi-room",
+    "slow-io",
+    "clock",
+    "assets",
+    "version-build"
+  ],
+  "room": {
+    "players": [
+      "seat-white",
+      "seat-black"
+    ],
+    "options": {
+      "mode": "pvp",
+      "skipCountdown": true
+    }
+  }
+}

@@ -42,6 +42,7 @@ import { buildChessGameManifest, buildMatchResultUnits } from './randseedManifes
 import { RoomAsyncWorker } from './roomAsyncWorker.ts';
 import {
   applyDrainedAsyncJobsToState,
+  buildSettlementJobParams,
   hydrateSeatsAndLeaderboard,
   sanitizePersistenceOutcome,
 } from './serverStatsSync.ts';
@@ -277,35 +278,24 @@ export function createRandseedChessGameServer(
         }
       }
 
-      // 4. Emit Result Units v1 once & schedule non-blocking durable settlement
+      // 4. Emit Result Units v1 once & schedule non-blocking durable settlement (or recover after restart)
       let resultUnits: RandseedResultUnit[] | undefined;
       if (state.status !== 'active' && !state.resultEmitted) {
         state.resultEmitted = true;
         stateChanged = true;
         resultUnits = buildMatchResultUnits(state);
-
-        asyncWorker.scheduleMatchSettlement({
-          matchId: state.matchId,
-          mode: state.mode,
-          timeControlId: state.timeControlId,
-          status: state.status,
-          winner: state.winner,
-          plyCount: state.history.length,
-          rated: state.rated,
-          finalFen: state.fen,
-          completedAtMs: resolveAuthoritativeTimestampMs(state, ctx),
-          leaderboardSortBy: state.leaderboardSortBy,
-          white: {
-            playerId: state.seats.w.playerId,
-            kind: state.seats.w.kind,
-            elo: state.seats.w.elo,
-          },
-          black: {
-            playerId: state.seats.b.playerId,
-            kind: state.seats.b.kind,
-            elo: state.seats.b.elo,
-          },
-        });
+        asyncWorker.scheduleMatchSettlement(
+          buildSettlementJobParams(state, resolveAuthoritativeTimestampMs(state, ctx))
+        );
+      } else if (
+        state.status !== 'active' &&
+        state.resultEmitted &&
+        !state.persistence?.durableSaved &&
+        state.persistence?.status !== 'disabled'
+      ) {
+        asyncWorker.scheduleMatchSettlement(
+          buildSettlementJobParams(state, resolveAuthoritativeTimestampMs(state, ctx))
+        );
       }
 
       if (stateChanged) {
@@ -346,8 +336,21 @@ export function createRandseedChessGameServer(
       next.viewRev = (typeof next.viewRev === 'number' ? next.viewRev : 0) + 1;
       if (next.seats.w.playerId === playerId) next.seats.w.connected = true;
       if (next.seats.b.playerId === playerId) next.seats.b.connected = true;
+      asyncWorker.bumpSeatGeneration(next.matchId, playerId);
       // Non-blocking background refresh so returning players receive latest cross-room cloud Elo/stats
       asyncWorker.scheduleSeatHydration(next.matchId, playerId, { force: true });
+      if (
+        next.status !== 'active' &&
+        next.resultEmitted &&
+        !next.persistence?.durableSaved &&
+        next.persistence?.status !== 'disabled'
+      ) {
+        const ts = resolveAuthoritativeTimestampMs(next, {
+          elapsedSeconds: next.clocks.lastElapsedSeconds,
+          serverTimeMs: next.clocks.lastServerTimeMs || undefined,
+        });
+        asyncWorker.scheduleMatchSettlement(buildSettlementJobParams(next, ts));
+      }
       const roster = resolveEffectiveRoster(next, players);
       return {
         state: next,
@@ -365,6 +368,7 @@ export function createRandseedChessGameServer(
       next.viewRev = (typeof next.viewRev === 'number' ? next.viewRev : 0) + 1;
       if (next.seats.w.playerId === playerId) next.seats.w.connected = false;
       if (next.seats.b.playerId === playerId) next.seats.b.connected = false;
+      asyncWorker.bumpSeatGeneration(next.matchId, playerId);
       const roster = resolveEffectiveRoster(next, players);
       return {
         state: next,

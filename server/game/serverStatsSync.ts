@@ -181,3 +181,23 @@ export function applySettlementResultSync(
     state.leaderboard = refreshedLeaderboard;
   }
 }
+
+export function buildSettlementJobParams(
+  state: AuthoritativeChessState,
+  completedAtMs: number
+) {
+  return {
+    matchId: state.matchId,
+    mode: state.mode,
+    timeControlId: state.timeControlId,
+    status: state.status,
+    winner: state.winner,
+    plyCount: state.history.length,
+    rated: state.rated,
+    finalFen: state.fen,
+    completedAtMs,
+    leaderboardSortBy: state.leaderboardSortBy,
+    white: { playerId: state.seats.w.playerId, kind: state.seats.w.kind, elo: state.seats.w.elo },
+    black: { playerId: state.seats.b.playerId, kind: state.seats.b.kind, elo: state.seats.b.elo },
+  };
+}

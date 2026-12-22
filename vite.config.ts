@@ -4,8 +4,11 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
   return {
+    ...(command === 'build'
+      ? { define: { 'process.env.NODE_ENV': JSON.stringify('production') } }
+      : {}),
     plugins: [
       react(),
       tailwindcss(),

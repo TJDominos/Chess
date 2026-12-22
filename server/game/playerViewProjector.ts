@@ -122,7 +122,8 @@ export class ChessViewProjectionCache {
     players: readonly string[]
   ): Record<string, JsonValue> {
     const rosterKey = players.join(',');
-    const cacheKey = `${state.matchId}|v${state.viewRev}|lb:${state.leaderboardSortBy}:${state.leaderboard.length}|r:${rosterKey}`;
+    const clockKey = `${state.clocks.whiteMs}:${state.clocks.blackMs}:${Math.ceil(state.countdownRemainingSec)}`;
+    const cacheKey = `${state.matchId}|v${state.viewRev}|c:${clockKey}|lb:${state.leaderboardSortBy}:${state.leaderboard.length}|r:${rosterKey}`;
     const hit = this.cache.get(cacheKey);
     if (hit) {
       return hit;

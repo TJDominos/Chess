@@ -113,6 +113,7 @@ export class RoomEpochGate {
       return false;
     }
 
+    const prevStatus = this.status;
     this.status = nextStatus;
 
     if (TERMINAL_ROOM_STATUSES.has(nextStatus)) {
@@ -122,8 +123,10 @@ export class RoomEpochGate {
     }
 
     if (TRANSITION_ROOM_STATUSES.has(nextStatus)) {
-      // Lock input gate until reconnect finishes AND a fresh authoritative snapshot lands
-      this.awaitingFreshSnapshot = true;
+      // Lock input gate until reconnect/pause finishes AND a fresh authoritative snapshot lands
+      if (prevStatus === 'connected' || nextStatus === 'reconnecting' || nextStatus === 'paused') {
+        this.awaitingFreshSnapshot = true;
+      }
     }
 
     return true;
@@ -131,15 +134,32 @@ export class RoomEpochGate {
 
   /**
    * Validates whether an incoming snapshot for `epoch` may be accepted and unlock the Input Gate.
-   * Terminal states (`closed`/`error`) NEVER accept late snapshots.
+   * Supports BOTH delivery orders:
+   * - `connected` then `snapshot` (input unlocks when snapshot lands)
+   * - `snapshot` then `connected` (fresh snapshot recorded while connecting; input unlocks on `connected`)
+   * Terminal states (`closed`/`error`) NEVER reopen input.
    */
   acceptSnapshot(epoch: number): boolean {
     if (epoch !== this.epoch) return false;
     if (this.terminal) return false;
-    if (this.status === 'connected') {
+    if (
+      this.status === 'connected' ||
+      this.status === 'connecting' ||
+      this.status === 'reconnecting' ||
+      this.status === 'idle'
+    ) {
       this.awaitingFreshSnapshot = false;
     }
     return true;
+  }
+
+  /**
+   * Returns `true` when a final terminal snapshot arrives for the CURRENT epoch after `closed`,
+   * allowing the UI to render the final match result while keeping `isTerminal === true` and
+   * `canAcceptInput() === false`.
+   */
+  canRenderTerminalSnapshot(epoch: number): boolean {
+    return epoch === this.epoch && this.terminal && this.status === 'closed';
   }
 
   /**
@@ -187,10 +207,21 @@ export function shouldRetryRoomConnectOnce(error: unknown, attempt: number): boo
   return error.code === 'ROOM_DISCONNECTED';
 }
 
+function recordDetailScore(record: MatchHistoryRecord): number {
+  let score = 0;
+  if (record.moves.length > 0) score += 100 + record.moves.length;
+  if (record.settlement.length > 0) score += 50;
+  if (record.finalFen && record.finalFen.length > 10) score += 10;
+  if (record.winner !== null) score += 5;
+  if (record.status && record.status !== 'active') score += 5;
+  return score;
+}
+
 /**
  * Unified dual-source match history deduplicator keyed by `tableId` (`matchId`).
- * Merges live completed matches with paginated cloud archive records so no match is double-counted
- * and already-hydrated move lists / rating settlements are preserved.
+ * Merges live completed matches with paginated cloud archive records regardless of
+ * arrival order so no match is double-counted and richer live status/moves/settlements
+ * are never overwritten by sparse archive summaries.
  */
 export function mergeAndDeduplicateMatchHistory(
   existing: MatchHistoryRecord[],
@@ -205,18 +236,22 @@ export function mergeAndDeduplicateMatchHistory(
       byMatchId.set(record.tableId, record);
       return;
     }
+    const prevRicher = recordDetailScore(prev) >= recordDetailScore(record);
+    const primary = prevRicher ? prev : record;
+    const secondary = prevRicher ? record : prev;
+
     byMatchId.set(record.tableId, {
-      ...prev,
-      ...record,
+      ...secondary,
+      ...primary,
       playedAt: Math.max(prev.playedAt, record.playedAt),
       plyCount: Math.max(prev.plyCount, record.plyCount),
-      moves: prev.moves.length >= record.moves.length ? prev.moves : record.moves,
+      moves: primary.moves.length >= secondary.moves.length ? primary.moves : secondary.moves,
       settlement:
-        prev.settlement.length >= record.settlement.length ? prev.settlement : record.settlement,
-      finalFen:
-        prev.moves.length > record.moves.length && prev.finalFen
-          ? prev.finalFen
-          : record.finalFen || prev.finalFen,
+        primary.settlement.length >= secondary.settlement.length
+          ? primary.settlement
+          : secondary.settlement,
+      finalFen: primary.finalFen || secondary.finalFen,
+      winner: primary.winner ?? secondary.winner,
     });
   };
 

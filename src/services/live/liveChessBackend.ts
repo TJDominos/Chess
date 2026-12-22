@@ -62,7 +62,7 @@ import {
 /**
  * Production Live Real-Time Backend Client (`VITE_BACKEND_MODE=live`).
  *
- * Strictly compliant with `@randseed/game-sdk@0.16.6` + `@randseed/server-sdk`:
+ * Strictly compliant with `@randseed/game-sdk@0.17.0` + `@randseed/server-sdk`:
  * - Generational `RoomEpochGate` drops stale callbacks/responses after room switches.
  * - Input Gate stays locked during join/reconnect/pause until fresh authoritative snapshot lands;
  *   terminal states (`closed`/`error`) are never reopened by late snapshots.
@@ -108,6 +108,10 @@ export class LiveChessBackendClient implements IChessBackendClient {
             });
           }
         );
+      },
+      onUnavailable: () => {
+        if (this.disposed) return;
+        this.patchState({ shellStatus: inspectRandseedPlatform() });
       },
     });
 
@@ -300,7 +304,13 @@ export class LiveChessBackendClient implements IChessBackendClient {
           this.syncRoomRosterToState(players);
         },
         onValidatedState: (wireState, snapshot) => {
-          if (this.disposed || !this.epochGate.acceptSnapshot(epoch)) return;
+          if (this.disposed) return;
+          if (
+            !this.epochGate.acceptSnapshot(epoch) &&
+            !this.epochGate.canRenderTerminalSnapshot(epoch)
+          ) {
+            return;
+          }
           this.handleAuthoritativeSnapshot(wireState, snapshot);
         },
         onPendingChange: (pendingActionId) => {
