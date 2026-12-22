@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { ChessColor, TableSeat } from '../shared/types';
 import { ChessPieceSvg } from './ChessPieceSvg';
+import { PlayerAvatar } from './PlayerAvatar';
 
 export interface PlayerHudClockConfig {
   baseMs: number;
@@ -91,11 +92,12 @@ export const MatchPlayerHud: React.FC<MatchPlayerHudProps> = ({
     return (
       <div className="w-full rounded-xl bg-[#FDFBF7]/95 border border-[#D8CEBD] shadow-[0_4px_14px_rgba(30,21,19,0.07)] p-2.5 flex flex-col gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div
+          <PlayerAvatar
+            avatarUrl={seat.avatarUrl}
+            alt={seat.displayName}
+            fallbackText={seat.titleCode}
             className={`w-10 h-10 rounded-full border-2 flex items-center justify-center text-xs font-bold shrink-0 shadow-xs ${avatarTone}`}
-          >
-            {seat.titleCode}
-          </div>
+          />
           <div className="min-w-0 flex-1">
             <div className="text-xs font-bold text-[#1F1A17] truncate leading-tight">
               {seat.displayName}
@@ -137,11 +139,12 @@ export const MatchPlayerHud: React.FC<MatchPlayerHudProps> = ({
 
   return (
     <div className="w-fit max-w-full flex items-center gap-2.5 px-2.5 py-1 rounded-xl bg-[#FDFBF7]/95 border border-[#D8CEBD] shadow-[0_2px_8px_rgba(30,21,19,0.06)] shrink-0">
-      <div
+      <PlayerAvatar
+        avatarUrl={seat.avatarUrl}
+        alt={seat.displayName}
+        fallbackText={seat.titleCode}
         className={`w-8 h-8 rounded-full border-[1.5px] flex items-center justify-center text-[11px] font-bold shrink-0 shadow-xs ${avatarTone}`}
-      >
-        {seat.titleCode}
-      </div>
+      />
 
       <div className="min-w-0 flex flex-col">
         <span className="text-xs font-bold text-[#1F1A17] truncate max-w-[116px] leading-tight">

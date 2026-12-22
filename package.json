@@ -28,7 +28,7 @@
   "dependencies": {
     "@google/genai": "^2.4.0",
     "@randseed/game-sdk": "0.17.0",
-    "@randseed/server-sdk": "git+https://github.com/RandSeedOrg/RandseedSDK.git#7224e6c56ab4339c998539ac93709d30d8db5dc0",
+    "@randseed/server-sdk": "git+https://github.com/RandSeedOrg/RandseedSDK.git#3e9da6aaa7edc9d632358b07213edbb32b8b9d47",
     "@tailwindcss/vite": "^4.3.3",
     "@types/three": "^0.187.0",
     "@types/ws": "^8.18.2",

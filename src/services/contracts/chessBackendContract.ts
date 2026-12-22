@@ -99,7 +99,7 @@ export function createEmptyLobbySnapshot(): LobbySnapshot {
   return {
     challenges: [],
     liveTables: [],
-    onlineCount: 0,
+    onlineCount: null,
     onlinePlayers: [],
   };
 }

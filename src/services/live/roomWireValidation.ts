@@ -1,0 +1,123 @@
+import {
+  RoomClientError,
+  type JsonValue,
+  type RoomConnectionStatus,
+  type RoomSnapshot,
+} from '@randseed/game-sdk';
+import {
+  buildJoinSeatActionGuard,
+  buildMoveActionGuard,
+  isValidActionGuard,
+} from '../../shared/actionGuard';
+import type { ChessActionPayload, ChessColor } from '../../shared/types';
+
+export const GUARDED_HUMAN_ACTIONS = new Set<ChessActionPayload['type']>(['move', 'join_seat']);
+
+export interface AuthoritativeWireState {
+  version: number;
+  matchId: string;
+  fen: string;
+  turn: ChessColor;
+  status: string;
+  [key: string]: JsonValue;
+}
+
+export function isAuthoritativeWireState(value: JsonValue): value is AuthoritativeWireState {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const obj = value as Record<string, JsonValue>;
+  return (
+    typeof obj.version === 'number' &&
+    typeof obj.matchId === 'string' &&
+    typeof obj.fen === 'string' &&
+    (obj.turn === 'w' || obj.turn === 'b') &&
+    typeof obj.status === 'string'
+  );
+}
+
+function getSeatOwnerFromWireState(
+  state: AuthoritativeWireState,
+  color: ChessColor
+): string {
+  const seats = state.seats;
+  if (!seats || typeof seats !== 'object' || Array.isArray(seats)) return '';
+  const seat = (seats as Record<string, JsonValue>)[color];
+  if (!seat || typeof seat !== 'object' || Array.isArray(seat)) return '';
+  const pid = (seat as Record<string, JsonValue>).playerId;
+  return typeof pid === 'string' ? pid : '';
+}
+
+export function buildGuardedActionToken(
+  action: ChessActionPayload,
+  state: AuthoritativeWireState,
+  playerId: string
+): string | undefined {
+  const ply = Array.isArray(state.history) ? state.history.length : 0;
+  if (action.type === 'move') {
+    return buildMoveActionGuard({
+      matchId: state.matchId,
+      ply,
+      fen: state.fen,
+      turn: state.turn,
+      seatPlayerId: playerId,
+    });
+  }
+  if (action.type === 'join_seat') {
+    return buildJoinSeatActionGuard({
+      matchId: state.matchId,
+      seat: action.seat,
+      ply,
+      whitePlayerId: getSeatOwnerFromWireState(state, 'w'),
+      blackPlayerId: getSeatOwnerFromWireState(state, 'b'),
+    });
+  }
+  return undefined;
+}
+
+export interface StaleTickRetryCheck {
+  error: unknown;
+  action: ChessActionPayload;
+  initialGuard: string | undefined;
+  initialRoomId: string;
+  initialMatchId: string;
+  initialPlayerId: string;
+  initialTick: number;
+  status: RoomConnectionStatus;
+  currentRoomId: string | undefined;
+  currentPlayerId: string | undefined;
+  latestSnapshot: Pick<RoomSnapshot, 'matchId' | 'tick'> | null;
+  latestState: AuthoritativeWireState | null;
+}
+
+/**
+ * Pure policy check for bounded single retry after an explicit un-queued `409 stale_tick`.
+ * Ordinary 409, timeout, network error, or unresolved receipt MUST NOT auto-retry.
+ */
+export function canRetryStaleTickAction(check: StaleTickRetryCheck): string | null {
+  const isExplicitStaleTick =
+    check.error instanceof RoomClientError &&
+    check.error.status === 409 &&
+    check.error.inputConflict === 'stale_tick';
+
+  if (!isExplicitStaleTick) return null;
+  if (!GUARDED_HUMAN_ACTIONS.has(check.action.type)) return null;
+  if (!isValidActionGuard(check.initialGuard)) return null;
+  if (check.status !== 'connected') return null;
+  if (!check.currentRoomId || check.currentRoomId !== check.initialRoomId) return null;
+  if (!check.currentPlayerId || check.currentPlayerId !== check.initialPlayerId) return null;
+  if (!check.latestSnapshot || !check.latestState) return null;
+  if (check.latestSnapshot.matchId !== check.initialMatchId) return null;
+  if (check.latestSnapshot.tick <= check.initialTick) return null;
+  if (check.latestState.status !== 'active') return null;
+
+  const reconciledGuard = buildGuardedActionToken(
+    check.action,
+    check.latestState,
+    check.currentPlayerId
+  );
+  if (reconciledGuard !== check.initialGuard || !isValidActionGuard(reconciledGuard)) {
+    return null;
+  }
+  return reconciledGuard;
+}

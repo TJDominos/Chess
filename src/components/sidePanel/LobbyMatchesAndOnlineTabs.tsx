@@ -13,6 +13,7 @@ import {
 } from '../../i18n/translations';
 import { ChessPieceSvg } from '../ChessPieceSvg';
 import type { ModalMode } from '../ChallengeModal';
+import { PlayerAvatar } from '../PlayerAvatar';
 import { getInitials, MATCHES_PER_PAGE, ONLINE_PER_PAGE } from './sidePanelHelpers';
 
 interface LobbyMatchesTabProps {
@@ -243,15 +244,16 @@ export const LobbyOnlineTab: React.FC<LobbyOnlineTabProps> = ({
                 }`}
               >
                 <div className="relative shrink-0">
-                  <div
+                  <PlayerAvatar
+                    avatarUrl={u.avatarUrl}
+                    alt={u.displayName}
+                    fallbackText={getInitials(u.displayName)}
                     className={`w-8 h-8 rounded-full border flex items-center justify-center text-[11px] font-bold ${
                       isMe
                         ? 'bg-[#2A1713] border-[#C89F3C] text-[#FBF4E4]'
                         : 'bg-[#F4EDE1] border-[#D4C3A3] text-[#1F1A17]'
                     }`}
-                  >
-                    {getInitials(u.displayName)}
-                  </div>
+                  />
                   <span
                     className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[#2E6F4E] ring-2 ring-[#FDFBF7]"
                     aria-hidden="true"

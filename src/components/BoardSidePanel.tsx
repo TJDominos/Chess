@@ -131,30 +131,13 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
   );
 
   const rawOnline = lobby.onlinePlayers ?? [];
-  const selfOnline =
-    rawOnline.find((p) => p.playerId === playerId) ??
-    (profile
-      ? {
-          playerId: profile.playerId,
-          displayName: profile.displayName,
-          elo: profile.elo,
-          level: profile.level,
-          titleCode: profile.titleCode,
-          wins: profile.wins,
-          draws: profile.draws,
-          losses: profile.losses,
-          winRate: profile.winRate,
-          seasonScore: profile.seasonScore,
-          connectedAt: relativeNow,
-          inMatch: false,
-        }
-      : null);
-
+  const selfOnline = rawOnline.find((p) => p.playerId === playerId) ?? null;
   const otherOnline = rawOnline
     .filter((p) => p.playerId !== playerId)
     .sort((a, b) => b.connectedAt - a.connectedAt);
 
   const sortedOnlinePlayers = selfOnline ? [selfOnline, ...otherOnline] : otherOnline;
+  const onlineCountBadge = lobby.onlineCount === null ? '—' : String(lobby.onlineCount);
 
   return (
     <aside className="w-full h-full bg-[#FDFBF7] border border-[#D8CEBD] rounded-2xl shadow-[0_10px_28px_rgba(30,21,19,0.08)] p-4 flex flex-col justify-between gap-2.5 min-h-0 overflow-hidden">
@@ -229,7 +212,7 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
               lobbyTab === 'online' ? 'text-[#2E6F4E]' : 'text-[#8C8176]'
             }`}
           >
-            ({sortedOnlinePlayers.length})
+            ({onlineCountBadge})
           </span>
         </button>
       </div>

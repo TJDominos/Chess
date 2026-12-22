@@ -100,6 +100,7 @@ export function computeWinRate(wins: number, draws: number, losses: number): num
 export function hydratePlayerProfile(raw: {
   playerId: string;
   displayName: string;
+  avatarUrl?: string;
   elo: number;
   peakElo: number;
   seasonScore: number;

@@ -56,6 +56,7 @@ export class RoomEpochGate {
   private status: RoomConnectionStatus | 'closed' | 'paused' = 'idle';
   private terminal = false;
   private awaitingFreshSnapshot = true;
+  private terminalSnapshotAccepted = false;
 
   get currentEpoch(): number {
     return this.epoch;
@@ -81,6 +82,7 @@ export class RoomEpochGate {
     this.status = 'idle';
     this.terminal = false;
     this.awaitingFreshSnapshot = true;
+    this.terminalSnapshotAccepted = false;
     return this.epoch;
   }
 
@@ -155,11 +157,18 @@ export class RoomEpochGate {
 
   /**
    * Returns `true` when a final terminal snapshot arrives for the CURRENT epoch after `closed`,
-   * allowing the UI to render the final match result while keeping `isTerminal === true` and
-   * `canAcceptInput() === false`.
+   * allowing the UI to render the final match result once while keeping `isTerminal === true`
+   * and `canAcceptInput() === false` and blocking any subsequent stale `active` snapshots.
    */
-  canRenderTerminalSnapshot(epoch: number): boolean {
-    return epoch === this.epoch && this.terminal && this.status === 'closed';
+  canRenderTerminalSnapshot(epoch: number, isTerminalFrame = true): boolean {
+    if (epoch !== this.epoch || !this.terminal || this.status !== 'closed') {
+      return false;
+    }
+    if (!isTerminalFrame || this.terminalSnapshotAccepted) {
+      return false;
+    }
+    this.terminalSnapshotAccepted = true;
+    return true;
   }
 
   /**

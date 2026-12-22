@@ -26,6 +26,7 @@ export {
   hydratePlayerProfile,
 } from '../../src/shared/league.ts';
 export { mapArchiveHistoryToRecords } from '../../src/services/live/liveArchiveMapper.ts';
+export { LiveChessBackendClient } from '../../src/services/live/liveChessBackend.ts';
 export {
   buildGuardedActionToken,
   canRetryStaleTickAction,

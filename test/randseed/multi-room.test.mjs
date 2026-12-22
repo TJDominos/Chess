@@ -5,7 +5,9 @@ import {
   RoomEpochGate,
   toSeatStatsKey,
 } from '../../build/quality-exports.mjs';
+import { createDriver } from './bind-room-driver.mjs';
 import { createFakePlatformData } from './fakePlatformData.mjs';
+import { verifyRoomConnectionLifecycle } from './support/room-connection.mjs';
 
 function makeStore(fake) {
   return new ChessPlatformDataStore({
@@ -14,7 +16,41 @@ function makeStore(fake) {
   });
 }
 
-export default async function multiRoomScenario({ assert }) {
+export default async function multiRoomScenario(context) {
+  const { assert } = context;
+
+  // 0. Official game-bound Room connection lifecycle check against real LiveChessBackendClient
+  await verifyRoomConnectionLifecycle(context, {
+    entry: 'on-demand',
+    targetProtocol: 2,
+    createDriver,
+  });
+
+  // 0b. Public Room roster displayName & avatarUrl mapping + stale profile cleanup on leave/denial
+  const profileDriver = await createDriver();
+  await profileDriver.start();
+  await profileDriver.play();
+  await profileDriver.emit('current', { type: 'status', status: 'connected' });
+  await profileDriver.emit('current', { type: 'snapshot', id: 'prof-1', phase: 'active' });
+  await profileDriver.emit('current', {
+    type: 'players',
+    players: [
+      { playerId: 'seat-a', displayName: 'Alice GM', avatarUrl: 'https://cdn.example/alice.png' },
+      { playerId: 'seat-b', displayName: 'Guest Bob' },
+    ],
+  });
+  const connectedView = profileDriver.observe();
+  assert.equal(connectedView.profile?.displayName, 'Alice GM');
+  assert.equal(connectedView.profile?.avatarUrl, 'https://cdn.example/alice.png');
+  assert.equal(connectedView.onlineCount, 2);
+  assert.equal(connectedView.onlinePlayers[1]?.avatarUrl, undefined);
+
+  await profileDriver.leave();
+  const afterLeave = profileDriver.observe();
+  assert.equal(afterLeave.onlineCount, null);
+  assert.equal(afterLeave.profile?.avatarUrl, undefined);
+  assert.equal(afterLeave.snapshotId, null);
+
   // 1. Order A: connected BEFORE snapshot -> input stays locked until snapshot arrives
   const gate = new RoomEpochGate();
   const epoch1 = gate.nextEpoch();

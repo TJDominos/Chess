@@ -71,6 +71,76 @@ export function buildInitialLiveProfile(): PlayerProfile {
   });
 }
 
+/**
+ * Clears session-scoped public Room profile fields (`avatarUrl` and room displayName)
+ * whenever the player disconnects, is denied access, or switches Rooms, falling back to
+ * the local game display setting or safe neutral placeholder.
+ */
+export function clearRoomProfileOverlay(profile: PlayerProfile | null): PlayerProfile | null {
+  if (!profile) return null;
+  const { avatarUrl: _removedAvatar, ...rest } = profile;
+  return {
+    ...rest,
+    displayName: getSavedLiveDisplayName() ?? 'Chess Player',
+  };
+}
+
+export function buildSessionResetPatch(
+  state: ChessBackendState,
+  overrides: Partial<ChessBackendState> = {}
+): Partial<ChessBackendState> {
+  return {
+    connected: false,
+    activeTable: null,
+    profile: clearRoomProfileOverlay(state.profile),
+    lobby: { ...state.lobby, onlineCount: null, onlinePlayers: [] },
+    ...overrides,
+  };
+}
+
+export function applyRosterProfileUpdate(
+  profile: PlayerProfile | null,
+  rosterEntry: { displayName?: string; avatarUrl?: string } | undefined
+): PlayerProfile | null {
+  if (!profile || !rosterEntry) return profile;
+  const name = rosterEntry.displayName?.trim();
+  const avatarUrl = rosterEntry.avatarUrl?.trim();
+  return {
+    ...profile,
+    ...(name ? { displayName: name } : {}),
+    ...(avatarUrl ? { avatarUrl } : {}),
+  };
+}
+
+export function buildRoomStatusPatch(
+  state: ChessBackendState,
+  status: string,
+  awaitingFreshSnapshot: boolean
+): { resetRoster: boolean; patch: Partial<ChessBackendState> } {
+  const isConnected = status === 'connected';
+  const resetRoster =
+    status === 'reconnecting' ||
+    status === 'matching' ||
+    status === 'error' ||
+    status === 'closed';
+  const patch: Partial<ChessBackendState> = {
+    roomSdkStatus: status as ChessBackendState['roomSdkStatus'],
+    connected: isConnected && !awaitingFreshSnapshot,
+    roomTransitioning:
+      status === 'matching' || status === 'connecting' || status === 'reconnecting',
+    ...(isConnected ? { connectionError: null } : {}),
+    ...(resetRoster
+      ? {
+          lobby: { ...state.lobby, onlineCount: null, onlinePlayers: [] },
+          ...(status === 'error'
+            ? { activeTable: null, profile: clearRoomProfileOverlay(state.profile) }
+            : {}),
+        }
+      : {}),
+  };
+  return { resetRoster, patch };
+}
+
 export function createInitialLiveBackendState(
   shellStatus: RandseedShellStatus
 ): ChessBackendState {

@@ -109,11 +109,13 @@ function parseSeat(
     typeof obj.elo === 'number' && Number.isFinite(obj.elo) ? obj.elo : DEFAULT_STARTING_ELO;
   const tier = getLeagueTierInfo(elo);
   const rosterName = rosterEntry?.displayName?.trim();
+  const rosterAvatar = rosterEntry?.avatarUrl?.trim();
   const wireName = typeof obj.displayName === 'string' ? obj.displayName.trim() : '';
 
   return {
     playerId,
     displayName: rosterName || wireName || `Player ${playerId.slice(-4).toUpperCase()}`,
+    ...(rosterAvatar ? { avatarUrl: rosterAvatar } : {}),
     kind: obj.kind === 'bot' ? 'bot' : 'human',
     elo,
     level: typeof obj.level === 'number' ? obj.level : tier.level,
@@ -248,12 +250,14 @@ export function projectRoomPlayersToOnlineSummaries(
     const total = wins + draws + losses;
     const winRate = total > 0 ? Math.round(((wins + draws * 0.5) / total) * 1000) / 10 : 0;
 
+    const avatarUrl = player.avatarUrl?.trim() || seat?.avatarUrl;
     return {
       playerId: player.playerId,
       displayName:
         player.displayName?.trim() ||
         seat?.displayName ||
         `Player ${player.playerId.slice(-4).toUpperCase()}`,
+      ...(avatarUrl ? { avatarUrl } : {}),
       elo,
       level: seat?.level ?? tier.level,
       titleCode: seat?.titleCode ?? tier.titleCode,
@@ -377,12 +381,14 @@ export function projectRoomSnapshotToTable(
     rosterEntry?.displayName?.trim() ||
     mySeat?.displayName ||
     (playerId ? `Player ${playerId.slice(-4).toUpperCase()}` : '');
+  const avatarUrl = rosterEntry?.avatarUrl?.trim() || mySeat?.avatarUrl;
 
   const profile =
     mySeat || myStats
       ? hydratePlayerProfile({
           playerId: mySeat?.playerId ?? playerId,
           displayName,
+          ...(avatarUrl ? { avatarUrl } : {}),
           elo: myStats?.elo ?? mySeat?.elo ?? DEFAULT_STARTING_ELO,
           peakElo: myStats?.peakElo ?? myStats?.elo ?? mySeat?.elo ?? DEFAULT_STARTING_ELO,
           seasonScore: myStats?.seasonScore ?? 0,

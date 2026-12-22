@@ -85,6 +85,7 @@ export type GameStatus =
 export interface PlayerProfile {
   playerId: string;
   displayName: string;
+  avatarUrl?: string;
   elo: number;
   peakElo: number;
   level: number;
@@ -107,6 +108,7 @@ export interface PlayerProfile {
 export interface TableSeat {
   playerId: string;
   displayName: string;
+  avatarUrl?: string;
   kind: 'human' | 'bot';
   elo: number;
   level: number;
@@ -237,6 +239,7 @@ export interface LiveTableSummary {
 export interface OnlinePlayerSummary {
   playerId: string;
   displayName: string;
+  avatarUrl?: string;
   elo: number;
   level: number;
   titleCode: string;
@@ -252,7 +255,8 @@ export interface OnlinePlayerSummary {
 export interface LobbySnapshot {
   challenges: LobbyChallenge[];
   liveTables: LiveTableSummary[];
-  onlineCount: number;
+  /** `null` when room roster is unavailable (disconnected/reconnecting); `0` only for a confirmed empty roster. */
+  onlineCount: number | null;
   onlinePlayers: OnlinePlayerSummary[];
 }
 

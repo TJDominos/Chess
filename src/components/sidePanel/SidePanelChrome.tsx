@@ -3,6 +3,7 @@ import { Check, Edit2, HelpCircle, Lightbulb, X } from 'lucide-react';
 import type { ChessColor, PlayerProfile, RoomTableSnapshot } from '../../shared/types';
 import { DEFAULT_STARTING_ELO } from '../../shared/league';
 import type { TranslationDict } from '../../i18n/translations';
+import { PlayerAvatar } from '../PlayerAvatar';
 import { getInitials } from './sidePanelHelpers';
 
 interface PlayerHeaderCardProps {
@@ -43,9 +44,12 @@ export const PlayerHeaderCard: React.FC<PlayerHeaderCardProps> = ({
     <div className="shrink-0 -mx-4 -mt-4 px-4 pt-4 pb-3.5 bg-[#F4EDE1] border-b border-[#E0D5C3] rounded-t-2xl flex flex-col gap-3">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-full bg-[#2A1713] border border-[#C89F3C] flex items-center justify-center text-xs font-bold text-[#FBF4E4] shrink-0 shadow-xs">
-            {getInitials(displayName)}
-          </div>
+          <PlayerAvatar
+            avatarUrl={profile?.avatarUrl}
+            alt={displayName}
+            fallbackText={getInitials(displayName)}
+            className="w-8 h-8 rounded-full bg-[#2A1713] border border-[#C89F3C] flex items-center justify-center text-xs font-bold text-[#FBF4E4] shrink-0 shadow-xs"
+          />
           <div className="min-w-0 flex-1">
             {editingName ? (
               <div className="flex items-center gap-1">

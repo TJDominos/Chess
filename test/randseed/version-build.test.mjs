@@ -105,7 +105,7 @@ export default async function versionBuildScenario({ assert }) {
   assert.equal(pkg.dependencies['@randseed/game-sdk'], '0.17.0');
   assert.equal(lock.packages['node_modules/@randseed/game-sdk']?.version, '0.17.0');
 
-  const expectedSha = '7224e6c56ab4339c998539ac93709d30d8db5dc0';
+  const expectedSha = '3e9da6aaa7edc9d632358b07213edbb32b8b9d47';
   assert.ok(String(pkg.dependencies['@randseed/server-sdk']).includes(expectedSha));
   assert.ok(
     String(lock.packages['node_modules/@randseed/server-sdk']?.resolved ?? '').includes(expectedSha)
