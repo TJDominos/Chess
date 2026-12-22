@@ -20,7 +20,13 @@ import {
   parseUci,
 } from '../../src/shared/chessEngine.ts';
 import { DEFAULT_STARTING_ELO, getLeagueTierInfo } from '../../src/shared/league.ts';
+import { applyMoveClockTransition, isValidServerTimeMs } from './clockController.ts';
 import type { AuthoritativeChessState } from './types.ts';
+
+export interface ApplyActionOptions {
+  serverTimeMs?: number;
+  requireServerTimeMs?: boolean;
+}
 
 /**
  * Derives deterministic match seed + coin flip using official `@randseed/server-sdk`
@@ -90,7 +96,8 @@ export function makeBotSeat(botLevel: BotLevel): TableSeat {
 export function applyChessPlayerAction(
   state: AuthoritativeChessState,
   playerId: string,
-  action: ChessActionPayload
+  action: ChessActionPayload,
+  options?: ApplyActionOptions
 ): { accepted: boolean; reason?: string } {
   if (!action || typeof action !== 'object') {
     return { accepted: false, reason: 'INVALID_ACTION' };
@@ -185,7 +192,7 @@ export function applyChessPlayerAction(
         state.drawOfferBy = null;
         return { accepted: true };
       }
-      state.drawOfferBy = null;
+      // Zero state mutation when rejecting a draw offer against a bot
       return { accepted: false, reason: 'BOT_DECLINED_DRAW' };
     }
     state.drawOfferBy = playerColor;
@@ -233,6 +240,14 @@ export function applyChessPlayerAction(
     }
     if (state.countdownRemainingSec > 0) return { accepted: false, reason: 'MATCH_STARTING' };
     if (state.turn !== playerColor) return { accepted: false, reason: 'NOT_YOUR_TURN' };
+    const tc = TIME_CONTROLS[state.timeControlId];
+    const needsServerTime =
+      tc &&
+      tc.initialMs > 0 &&
+      (options?.requireServerTimeMs || state.clocks.lastServerTimeMs > 0);
+    if (needsServerTime && !isValidServerTimeMs(options?.serverTimeMs)) {
+      return { accepted: false, reason: 'MISSING_SERVER_TIME' };
+    }
     if (!action.uci) return { accepted: false, reason: 'MISSING_UCI_MOVE' };
     const parsed = parseUci(action.uci);
     if (!parsed) return { accepted: false, reason: 'INVALID_UCI_FORMAT' };
@@ -246,17 +261,15 @@ export function applyChessPlayerAction(
       });
       if (!move) return { accepted: false, reason: 'ILLEGAL_MOVE' };
 
-      const tc = TIME_CONTROLS[state.timeControlId];
-      if (tc.initialMs > 0 && tc.incrementMs > 0) {
-        if (playerColor === 'w') state.clocks.whiteMs += tc.incrementMs;
-        else state.clocks.blackMs += tc.incrementMs;
-      }
-
       const nextFen = chess.fen();
       state.fen = nextFen;
       state.turn = chess.turn() as ChessColor;
       state.drawOfferBy = null;
-      state.botThinkRemainingSec = 0.45;
+
+      const evaluation = evaluateGameStatus(chess);
+      state.status = evaluation.status;
+      state.winner = evaluation.winner;
+      applyMoveClockTransition(state, playerColor, options?.serverTimeMs);
 
       const record: MoveRecord = {
         ply: state.history.length + 1,
@@ -274,9 +287,6 @@ export function applyChessPlayerAction(
       };
       state.history.push(record);
 
-      const evaluation = evaluateGameStatus(chess);
-      state.status = evaluation.status;
-      state.winner = evaluation.winner;
       return { accepted: true };
     } catch {
       return { accepted: false, reason: 'ILLEGAL_MOVE' };

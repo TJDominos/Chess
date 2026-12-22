@@ -29,15 +29,18 @@ import {
   projectRoomSnapshotToTable,
 } from './liveRoomProjector';
 import {
-  appendRecordedMoveFrame,
   createInitialLiveBackendState,
-  formatActionRejectionNotice,
   getSavedLiveDisplayName,
   mergeHydratedHistory,
   playTableMoveSound,
   saveLiveDisplayName,
   serializeActionForBridge,
+  tableSnapshotToHistoryRecord,
 } from './liveSessionHelpers';
+import {
+  executeGuardedRoomAction,
+  executeReadyForNextMatch,
+} from './liveRoomActionExecutor';
 import {
   RandseedRoomSessionAdapter,
   type AuthoritativeWireState,
@@ -51,16 +54,20 @@ import {
   queryRandseedArchiveReplay,
   signalRandseedGameReady,
 } from './randseedSdkRuntime';
+import {
+  RoomEpochGate,
+  shouldRetryRoomConnectOnce,
+} from './roomLifecycleGuard';
 
 /**
  * Production Live Real-Time Backend Client (`VITE_BACKEND_MODE=live`).
  *
  * Strictly compliant with `@randseed/game-sdk@0.16.6` + `@randseed/server-sdk`:
- * - ZERO custom `/ws` WebSockets, ZERO raw `/state` polling, ZERO mock fallback.
- * - Single authoritative `RoomClient` snapshot stream drives both rendering and `sendAction()`.
- * - Confirms mutations strictly via authoritative `RoomActionReceipt` (`applied`/`rejected`/`unresolved`).
- * - Defers `RuntimeClient.markReady()` until the first playable screen can accept input.
- * - Routes human gameplay actions through `AgentGameBridge.performHumanAction` when Follow is active.
+ * - Generational `RoomEpochGate` drops stale callbacks/responses after room switches.
+ * - Input Gate stays locked during join/reconnect/pause until fresh authoritative snapshot lands;
+ *   terminal states (`closed`/`error`) are never reopened by late snapshots.
+ * - Restrained connect retry: at most 1 bounded retry ONLY on `ROOM_SCOPE_CHANGED` or fast
+ *   transient disconnect; timeouts and 4xx permanent errors surface immediately.
  */
 export class LiveChessBackendClient implements IChessBackendClient {
   private callbacks: ChessBackendCallbacks;
@@ -72,6 +79,8 @@ export class LiveChessBackendClient implements IChessBackendClient {
   private lastOpenedMatchId: string | null = null;
   private insideBridgeDispatch = false;
   private cloudSyncer = new LiveCloudProgressSyncer();
+  private epochGate = new RoomEpochGate();
+  private historyRequestSeq = 0;
 
   constructor(callbacks: ChessBackendCallbacks) {
     if (!isLiveBackendMode()) {
@@ -82,6 +91,7 @@ export class LiveChessBackendClient implements IChessBackendClient {
   }
 
   getState(): ChessBackendState { return this.state; }
+  getRoomEpoch(): number { return this.epochGate.currentEpoch; }
 
   start(): void {
     this.disposed = false;
@@ -114,7 +124,8 @@ export class LiveChessBackendClient implements IChessBackendClient {
     });
     this.agentBridge?.start();
 
-    const prewarmAdapter = this.createAdapter();
+    const prewarmEpoch = this.epochGate.nextEpoch();
+    const prewarmAdapter = this.createAdapter(prewarmEpoch);
     this.roomAdapter = prewarmAdapter;
     if (prewarmAdapter.available) {
       void prewarmAdapter.warm().catch(() => {});
@@ -129,6 +140,8 @@ export class LiveChessBackendClient implements IChessBackendClient {
 
   dispose(): void {
     this.disposed = true;
+    this.epochGate.markClosed(this.epochGate.currentEpoch);
+    this.epochGate.nextEpoch();
     this.agentBridge?.stop();
     this.agentBridge = null;
     this.roomAdapter?.disconnect();
@@ -190,17 +203,22 @@ export class LiveChessBackendClient implements IChessBackendClient {
       );
       this.patchState({ leaderboard: sorted });
     }
+    const epoch = this.epochGate.currentEpoch;
     const adapter = this.roomAdapter;
-    if (adapter?.isReadyForInput && this.state.connected && !this.state.actionPending) {
+    if (
+      adapter?.isReadyForInput &&
+      this.epochGate.canAcceptInput(epoch, this.state.actionPending)
+    ) {
       void adapter.sendAction({ type: 'request_leaderboard', sortBy }).catch(() => {});
     }
   }
 
-  requestHistory(limit = 40): void {
+  requestHistory(limit = 40, offset = 0): void {
     if (!this.state.shellStatus.gameId) return;
-    void queryRandseedArchiveHistory(limit)
+    const reqSeq = ++this.historyRequestSeq;
+    void queryRandseedArchiveHistory(limit, offset)
       .then((page) => {
-        if (this.disposed || !page) return;
+        if (this.disposed || reqSeq !== this.historyRequestSeq || !page) return;
         const mapped = mapArchiveHistoryToRecords(page.items, this.state.playerId);
         this.patchState({ history: mergeHydratedHistory(this.state.history, mapped) });
       })
@@ -215,7 +233,7 @@ export class LiveChessBackendClient implements IChessBackendClient {
       if (this.disposed || !replay || !existing) return existing;
       const hydrated = hydrateHistoryRecordFromReplay(existing, replay);
       this.patchState({
-        history: this.state.history.map((item) => (item.tableId === matchId ? hydrated : item)),
+        history: mergeHydratedHistory(this.state.history, [hydrated]),
       });
       return hydrated;
     } catch {
@@ -225,13 +243,13 @@ export class LiveChessBackendClient implements IChessBackendClient {
   }
 
   private dispatchTableActionDirect(tableId: string, action: ChessActionPayload): boolean {
+    const epoch = this.epochGate.currentEpoch;
     const adapter = this.roomAdapter;
     const tableBefore = this.state.activeTable;
     if (
       !adapter ||
       !adapter.isReadyForInput ||
-      !this.state.connected ||
-      this.state.actionPending ||
+      !this.epochGate.canAcceptInput(epoch, this.state.actionPending) ||
       this.state.roomTransitioning ||
       !tableBefore ||
       tableBefore.tableId !== tableId
@@ -239,48 +257,64 @@ export class LiveChessBackendClient implements IChessBackendClient {
       return false;
     }
 
+    const actionCtx = {
+      adapter,
+      isStale: () =>
+        this.disposed || !this.epochGate.isCurrentEpoch(epoch) || this.roomAdapter !== adapter,
+      getState: () => this.state,
+      patchState: (partial: Partial<ChessBackendState>) => this.patchState(partial),
+      onNotice: this.callbacks.onNotice,
+    };
+
     if (action.type === 'rematch') {
-      void this.handleReadyForNextMatch(adapter);
+      void executeReadyForNextMatch(actionCtx);
       return true;
     }
 
-    void this.submitGuardedRoomAction(adapter, tableBefore, action);
+    void executeGuardedRoomAction(actionCtx, tableBefore, action);
     return true;
   }
 
-  private createAdapter(matchOptions?: Record<string, JsonValue>): RandseedRoomSessionAdapter {
+  private createAdapter(
+    epoch: number,
+    matchOptions?: Record<string, JsonValue>
+  ): RandseedRoomSessionAdapter {
     return new RandseedRoomSessionAdapter(
       {
         onStatusChange: (status: RoomConnectionStatus) => {
-          if (this.disposed) return;
+          if (this.disposed || !this.epochGate.onStatusChange(epoch, status)) return;
           const isConnected = status === 'connected';
           this.patchState({
             roomSdkStatus: status,
-            connected: isConnected,
+            connected: isConnected && !this.epochGate.isAwaitingFreshSnapshot,
             roomTransitioning:
               status === 'matching' || status === 'connecting' || status === 'reconnecting',
             ...(isConnected ? { connectionError: null } : {}),
           });
         },
         onPlayersChanged: (players: RoomPlayer[]) => {
-          if (this.disposed) return;
+          if (this.disposed || !this.epochGate.isCurrentEpoch(epoch) || this.epochGate.isTerminal) {
+            return;
+          }
           this.roomPlayers = players;
           this.syncRoomRosterToState(players);
         },
         onValidatedState: (wireState, snapshot) => {
-          if (this.disposed) return;
+          if (this.disposed || !this.epochGate.acceptSnapshot(epoch)) return;
           this.handleAuthoritativeSnapshot(wireState, snapshot);
         },
         onPendingChange: (pendingActionId) => {
-          if (this.disposed) return;
+          if (this.disposed || !this.epochGate.isCurrentEpoch(epoch)) return;
           this.patchState({
             actionPending: pendingActionId !== null,
             pendingActionId,
           });
         },
         onError: (err) => {
-          if (this.disposed) return;
+          if (this.disposed || !this.epochGate.isCurrentEpoch(epoch)) return;
+          this.epochGate.onStatusChange(epoch, 'error');
           this.patchState({
+            connected: false,
             connectionError: err.message,
             roomTransitioning: false,
           });
@@ -313,12 +347,15 @@ export class LiveChessBackendClient implements IChessBackendClient {
     });
   }
 
-  private connectRoom(matchOptions: Record<string, JsonValue>): void {
-    if (this.state.roomTransitioning) return;
+  private connectRoom(matchOptions: Record<string, JsonValue>, attempt = 0): void {
+    if (attempt === 0 && this.state.roomTransitioning) return;
 
+    this.epochGate.markClosed(this.epochGate.currentEpoch);
     this.roomAdapter?.disconnect();
     this.roomPlayers = [];
-    const adapter = this.createAdapter(matchOptions);
+
+    const epoch = this.epochGate.nextEpoch();
+    const adapter = this.createAdapter(epoch, matchOptions);
     this.roomAdapter = adapter;
 
     if (!adapter.available) {
@@ -329,10 +366,15 @@ export class LiveChessBackendClient implements IChessBackendClient {
     }
 
     this.lastOpenedMatchId = null;
-    this.patchState({ roomTransitioning: true, connectionError: null });
+    this.patchState({ connected: false, roomTransitioning: true, connectionError: null });
 
     void adapter.connect().catch((err: unknown) => {
-      if (this.disposed || this.roomAdapter !== adapter) return;
+      if (this.disposed || !this.epochGate.isCurrentEpoch(epoch)) return;
+      if (shouldRetryRoomConnectOnce(err, attempt)) {
+        this.connectRoom(matchOptions, attempt + 1);
+        return;
+      }
+      this.epochGate.onStatusChange(epoch, 'error');
       const msg =
         err instanceof RoomClientError
           ? err.message
@@ -347,6 +389,8 @@ export class LiveChessBackendClient implements IChessBackendClient {
   }
 
   private leaveCurrentRoom(): void {
+    this.epochGate.markClosed(this.epochGate.currentEpoch);
+    this.epochGate.nextEpoch();
     this.lastOpenedMatchId = null;
     this.roomPlayers = [];
     this.roomAdapter?.disconnect();
@@ -395,14 +439,19 @@ export class LiveChessBackendClient implements IChessBackendClient {
       wireState.seatStats
     );
     const nextLeaderboard = leaderboard ?? this.state.leaderboard;
+    const nextHistory =
+      justFinished || (table.status !== 'active' && table.ratingSettlement)
+        ? mergeHydratedHistory(this.state.history, [tableSnapshotToHistoryRecord(table)])
+        : this.state.history;
 
     this.patchState({
       playerId: assignedPlayerId,
-      connected: true,
+      connected: !this.epochGate.isTerminal && this.epochGate.currentStatus === 'connected',
       connectionError: null,
       activeTable: table,
       activeRole: role,
       roomTransitioning: false,
+      history: nextHistory,
       lobby: {
         ...this.state.lobby,
         onlineCount: onlinePlayers.length,
@@ -424,58 +473,6 @@ export class LiveChessBackendClient implements IChessBackendClient {
 
     if (isNewMatch) {
       this.callbacks.onTableOpened?.(role);
-    }
-  }
-
-  private async submitGuardedRoomAction(
-    adapter: RandseedRoomSessionAdapter,
-    tableBefore: RoomTableSnapshot,
-    action: ChessActionPayload
-  ): Promise<void> {
-    try {
-      const receipt = await adapter.sendAction(action);
-      if (this.disposed || this.roomAdapter !== adapter) return;
-      if (receipt.status === 'applied') {
-        if (action.type === 'move' && action.uci) {
-          this.patchState({
-            recordedFrames: appendRecordedMoveFrame(this.state.recordedFrames, tableBefore.fen, action.uci),
-          });
-        }
-        return;
-      }
-      if (receipt.status === 'unresolved') {
-        this.callbacks.onNotice?.('Action outcome unresolved on host — check the latest board before acting again.');
-        return;
-      }
-      const notice = formatActionRejectionNotice(receipt.code);
-      if (notice) this.callbacks.onNotice?.(notice);
-    } catch (err: unknown) {
-      if (this.disposed || this.roomAdapter !== adapter) return;
-      this.callbacks.onNotice?.(
-        err instanceof RoomClientError
-          ? err.message
-          : 'Action submission did not confirm — check latest board state.'
-      );
-    }
-  }
-
-  private async handleReadyForNextMatch(adapter: RandseedRoomSessionAdapter): Promise<void> {
-    this.patchState({ roomTransitioning: true });
-    try {
-      const receipt = await adapter.readyForNextMatch();
-      if (this.disposed || this.roomAdapter !== adapter) return;
-      this.patchState({ roomTransitioning: false });
-      this.callbacks.onNotice?.(
-        receipt.allReady
-          ? 'Both players ready — starting next match.'
-          : `Ready for next match (${receipt.readyCount}/${receipt.totalCount}).`
-      );
-    } catch (err: unknown) {
-      if (this.disposed || this.roomAdapter !== adapter) return;
-      this.patchState({ roomTransitioning: false });
-      this.callbacks.onNotice?.(
-        err instanceof RoomClientError ? err.message : 'Unable to signal ready for next match.'
-      );
     }
   }
 

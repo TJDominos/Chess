@@ -4,7 +4,6 @@ import type { RoomPlayer, RoomSnapshot } from '@randseed/game-sdk';
 import { INITIAL_FEN } from '../../shared/chessEngine';
 import { toSeatStatsKey } from '../../shared/seatKey';
 import {
-  CHESS_SEAT_STATS_COLLECTION,
   ChessPlatformDataStore,
   type ChessSeatStatsDoc,
 } from '../../../server/game/chessDataStore';
@@ -15,99 +14,9 @@ import {
   projectServerLeaderboard,
 } from './liveRoomProjector';
 import type { AuthoritativeWireState } from './randseedRoomAdapter';
+import { createFakePlatformDataHarness } from './testPlatformDataHarness';
 
-/**
- * In-memory stub implementing RandSeed `platform.data` HTTP v1 protocol so we can test
- * real `ChessPlatformDataStore` + `createRandseedChessGameServer` round-trips deterministically.
- */
-function createFakePlatformDataFetch(initialSeats: ChessSeatStatsDoc[] = []): typeof fetch {
-  const collections = new Map<string, Map<string, { value: Record<string, unknown>; revision: number }>>();
-  const seatMap = new Map<string, { value: Record<string, unknown>; revision: number }>();
-  for (const doc of initialSeats) {
-    seatMap.set(doc.seatKey, { value: { ...doc }, revision: 1 });
-  }
-  collections.set(CHESS_SEAT_STATS_COLLECTION, seatMap);
-
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    const path = new URL(url).pathname;
-    const envelope = init?.body ? JSON.parse(String(init.body)) : {};
-    const body = envelope.request ?? {};
-
-    if (path.endsWith('/schema')) {
-      return new Response(JSON.stringify({ success: true, data: { ok: true } }), { status: 200 });
-    }
-
-    if (path.endsWith('/get')) {
-      const col = collections.get(body.collection);
-      const rec = col?.get(body.id);
-      if (!rec) {
-        return new Response(JSON.stringify({ success: true, data: null }), { status: 200 });
-      }
-      return new Response(
-        JSON.stringify({
-          success: true,
-          data: { id: body.id, value: rec.value, revision: rec.revision, deleted: false },
-        }),
-        { status: 200 }
-      );
-    }
-
-    if (path.endsWith('/mutate')) {
-      const items: Array<{ collection: string; id: string; revision: number; deleted: boolean }> = [];
-      for (const m of body.mutations ?? []) {
-        let col = collections.get(m.collection);
-        if (!col) {
-          col = new Map();
-          collections.set(m.collection, col);
-        }
-        const existing = col.get(m.id);
-        const currentRev = existing?.revision ?? 0;
-        if (m.expectedRevision !== currentRev) {
-          return new Response(JSON.stringify({ code: 'DATA_REVISION_CONFLICT' }), { status: 409 });
-        }
-        const nextRev = currentRev + 1;
-        col.set(m.id, { value: m.value, revision: nextRev });
-        items.push({ collection: m.collection, id: m.id, revision: nextRev, deleted: false });
-      }
-      return new Response(
-        JSON.stringify({
-          success: true,
-          data: { idempotencyKey: body.idempotencyKey, items },
-        }),
-        { status: 200 }
-      );
-    }
-
-    if (path.endsWith('/query')) {
-      const col = collections.get(body.collection);
-      const rows = col ? Array.from(col.entries()) : [];
-      const orderField = body.orderBy?.field;
-      const dir = body.orderBy?.direction === 'asc' ? 1 : -1;
-      if (orderField) {
-        rows.sort(([, a], [, b]) => {
-          const av = Number(a.value[orderField] ?? 0);
-          const bv = Number(b.value[orderField] ?? 0);
-          return (av - bv) * dir;
-        });
-      }
-      const limited = rows.slice(0, body.limit ?? 20).map(([id, rec]) => ({
-        id,
-        value: rec.value,
-        revision: rec.revision,
-        deleted: false,
-      }));
-      return new Response(
-        JSON.stringify({ success: true, data: { items: limited, nextCursor: null } }),
-        { status: 200 }
-      );
-    }
-
-    return new Response(JSON.stringify({ code: 'UNKNOWN_PATH', path }), { status: 404 });
-  }) as typeof fetch;
-}
-
-test('server init hydrates durable seatStats and leaderboard from platform.data, settles match, and updates both', async () => {
+test('server init hydrates durable seatStats and leaderboard, delivers non-blocking leaderboard & settlement on idle ticks, and emits fail-closed private views', async () => {
   const aliceId = 'player-alice-01';
   const bobId = 'player-bob-02';
   const carolId = 'player-carol-03';
@@ -143,13 +52,14 @@ test('server init hydrates durable seatStats and leaderboard from platform.data,
     },
   ];
 
+  const harness = createFakePlatformDataHarness(seeded);
   const store = new ChessPlatformDataStore({
-    fetch: createFakePlatformDataFetch(seeded),
+    fetch: harness.fetch,
     vhostMap: { 'platform.data': 'http://platform.data.test' },
   });
   const server = createRandseedChessGameServer(store);
 
-  // 1. init() hydrates persisted seatStats & Elo-sorted leaderboard
+  // 1. init() hydrates persisted seatStats & Elo-sorted leaderboard and returns fail-closed playerViews
   const initRes = await server.init({
     matchId: 'match-live-99',
     players: [aliceId, bobId],
@@ -163,12 +73,16 @@ test('server init hydrates durable seatStats and leaderboard from platform.data,
   assert.equal(initRes.state.leaderboard.length, 2);
   assert.equal(initRes.state.leaderboard[0].seatKey, toSeatStatsKey(carolId));
   assert.equal(initRes.state.leaderboard[1].seatKey, toSeatStatsKey(aliceId));
+  assert.deepEqual(Object.keys(initRes.playerViews ?? {}).sort(), [aliceId, bobId].sort());
 
-  // 2. request_leaderboard action re-queries platform.data sorted by seasonScore
+  const revAfterInit = initRes.state.viewRev;
+
+  // 2. request_leaderboard schedules async background query without blocking tick()
   const sortTick = await server.tick(
     {
       tick: 1,
       elapsedSeconds: 0.2,
+      serverTimeMs: 1700000050000,
       inputs: [
         {
           playerId: aliceId,
@@ -177,50 +91,81 @@ test('server init hydrates durable seatStats and leaderboard from platform.data,
         },
       ],
     },
-    initRes.state
+    initRes.state,
+    [aliceId, bobId]
   );
   assert.equal(sortTick.state.leaderboardSortBy, 'seasonScore');
-  assert.equal(sortTick.state.leaderboard[0].seatKey, toSeatStatsKey(aliceId));
   assert.equal(sortTick.actionResults?.[0]?.status, 'applied');
 
-  // 3. Bob resigns -> server settles both players to platform.data, updates seatStats, settlement, & leaderboard
-  const endTick = await server.tick(
+  // Background finishes -> delivered cleanly on the next idle tick
+  await server.flushBackgroundJobs();
+  const afterSortDeliverTick = await server.tick(
     {
       tick: 2,
+      elapsedSeconds: 0.4,
+      serverTimeMs: 1700000051000,
+      inputs: [],
+    },
+    sortTick.state,
+    [aliceId, bobId]
+  );
+  assert.equal(afterSortDeliverTick.state.leaderboard[0].seatKey, toSeatStatsKey(aliceId));
+  assert.ok(afterSortDeliverTick.state.viewRev > revAfterInit);
+
+  // 3. Bob resigns -> tick finishes match non-blockingly and schedules async settlement
+  const endTick = await server.tick(
+    {
+      tick: 3,
       elapsedSeconds: 1.0,
       serverTimeMs: 1700000100000,
       inputs: [{ playerId: bobId, actionId: 'act-resign-1', data: { type: 'resign' } }],
     },
-    sortTick.state
+    afterSortDeliverTick.state,
+    [aliceId, bobId]
   );
 
   assert.equal(endTick.state.status, 'resigned');
   assert.equal(endTick.state.winner, 'w');
-  assert.equal(endTick.state.persistence.durableSaved, true);
-  assert.equal(endTick.state.seatStats[aliceId].wins, 10);
-  assert.equal(endTick.state.seatStats[bobId].losses, 1);
-  assert.ok(endTick.state.ratingSettlement && endTick.state.ratingSettlement.length === 2);
-  assert.equal(endTick.state.leaderboard.length, 3);
 
-  // 4. Project authoritative RoomSnapshot into UI personal profile, online roster, & Ranks standings
+  // Background durable settlement completes -> delivered on next idle tick
+  await server.flushBackgroundJobs();
+  const settledTick = await server.tick(
+    {
+      tick: 4,
+      elapsedSeconds: 1.2,
+      serverTimeMs: 1700000101000,
+      inputs: [],
+    },
+    endTick.state,
+    [aliceId, bobId]
+  );
+
+  assert.equal(settledTick.state.persistence.durableSaved, true);
+  assert.equal(settledTick.state.seatStats[aliceId].wins, 10);
+  assert.equal(settledTick.state.seatStats[bobId].losses, 1);
+  assert.ok(settledTick.state.ratingSettlement && settledTick.state.ratingSettlement.length === 2);
+  assert.equal(settledTick.state.leaderboard.length, 3);
+  assert.deepEqual(Object.keys(settledTick.playerViews ?? {}).sort(), [aliceId, bobId].sort());
+
+  // 4. Project private playerView snapshot into UI personal profile, online roster, & Ranks standings
   const roster: RoomPlayer[] = [
     { playerId: aliceId, joinedAt: 1700000000000, displayName: 'Alice GM' },
     { playerId: bobId, joinedAt: 1700000005000, displayName: 'Bob Club' },
   ];
-  const wire = endTick.state as unknown as AuthoritativeWireState;
+  const aliceWire = settledTick.playerViews![aliceId] as unknown as AuthoritativeWireState;
   const snapshot: RoomSnapshot = {
     type: 'snapshot',
     scope: { gameId: 'game-chess', environment: 'dev', versionId: 'v1' },
-    matchId: endTick.state.matchId,
+    matchId: settledTick.state.matchId,
     matchSeq: 1,
-    tick: 2,
-    state: wire,
+    tick: 4,
+    state: aliceWire,
     broadcasts: [],
     gameResult: { over: true },
     players: roster,
   };
 
-  const projected = projectRoomSnapshotToTable(wire, snapshot, 'room-99', aliceId, roster);
+  const projected = projectRoomSnapshotToTable(aliceWire, snapshot, 'room-99', aliceId, roster);
   assert.ok(projected.profile);
   assert.equal(projected.profile.displayName, 'Alice GM');
   assert.equal(projected.profile.wins, 10);
@@ -241,7 +186,7 @@ test('server init hydrates durable seatStats and leaderboard from platform.data,
   assert.equal(carolRow.wins, 14);
   assert.ok(carolRow.displayName.startsWith('Player '));
 
-  const online = projectRoomPlayersToOnlineSummaries(roster, projected.table, wire.seatStats);
+  const online = projectRoomPlayersToOnlineSummaries(roster, projected.table, aliceWire.seatStats);
   assert.equal(online[0].wins, 10);
   assert.ok(online[0].winRate > 60);
 });

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock, History, Play, Swords } from 'lucide-react';
-import { TIME_CONTROLS, type MatchHistoryRecord } from '../shared/types';
+import { TIME_CONTROLS, type MatchHistoryRecord, type PlayerProfile } from '../shared/types';
 import {
   formatRelativeTime,
   formatTimeControlHuman,
@@ -9,6 +9,7 @@ import {
 
 interface HistoryViewProps {
   history: MatchHistoryRecord[];
+  profile?: PlayerProfile | null;
   currentPlayerId: string;
   t: TranslationDict;
   onReplayMatch: (record: MatchHistoryRecord) => void;
@@ -52,6 +53,7 @@ function getStatusReason(status: MatchHistoryRecord['status'], t: TranslationDic
 
 export const HistoryView: React.FC<HistoryViewProps> = ({
   history,
+  profile,
   currentPlayerId,
   t,
   onReplayMatch,
@@ -60,18 +62,17 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [page, setPage] = useState(0);
   const nowMs = Date.now();
 
+  // Dual-layer stats: always display authoritative aggregate summary from PlayerProfile
+  // instead of extrapolating lifetime totals from the recent-N paginated history slice.
   const summary = useMemo(() => {
-    let wins = 0;
-    let draws = 0;
-    let losses = 0;
-    for (const g of history) {
-      const myColor = g.white.playerId === currentPlayerId ? 'w' : 'b';
-      if (g.winner === null) draws += 1;
-      else if (g.winner === myColor) wins += 1;
-      else losses += 1;
+    if (profile) {
+      const wins = Math.max(0, Math.trunc(profile.wins));
+      const draws = Math.max(0, Math.trunc(profile.draws));
+      const losses = Math.max(0, Math.trunc(profile.losses));
+      return { wins, draws, losses, total: wins + draws + losses };
     }
-    return { wins, draws, losses };
-  }, [history, currentPlayerId]);
+    return { wins: 0, draws: 0, losses: 0, total: history.length };
+  }, [profile, history.length]);
 
   const totalPages = Math.max(1, Math.ceil(history.length / ITEMS_PER_PAGE));
   const safePage = Math.min(page, totalPages - 1);
@@ -218,7 +219,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       {/* Pagination Footer */}
       <div className="shrink-0 pt-2.5 border-t border-[#EFECE6] flex items-center justify-between text-xs text-[#666057] tabular-nums">
         <span>
-          {history.length} {t.history.totalGames}
+          {summary.total} {t.history.totalGames}
         </span>
         <div className="flex items-center gap-1.5">
           <button

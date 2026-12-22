@@ -7,6 +7,7 @@ import type {
   MatchCompletionPersistenceResult,
   PersistenceOutcome,
 } from './chessDataStore.ts';
+import type { MatchAsyncDrain } from './roomAsyncWorker.ts';
 import type { AuthoritativeChessState } from './types.ts';
 
 export const DEFAULT_LEADERBOARD_LIMIT = 35;
@@ -22,7 +23,7 @@ export function sanitizePersistenceOutcome(outcome: PersistenceOutcome): Persist
   };
 }
 
-function makeBaselineSeatStats(playerId: string, elo: number): ChessSeatStatsDoc {
+export function makeBaselineSeatStats(playerId: string, elo: number): ChessSeatStatsDoc {
   const safeElo = Number.isFinite(elo) ? Math.trunc(elo) : DEFAULT_STARTING_ELO;
   return {
     seatKey: toSeatStatsKey(playerId),
@@ -40,7 +41,7 @@ function makeBaselineSeatStats(playerId: string, elo: number): ChessSeatStatsDoc
   };
 }
 
-function applyStatsToSeat(seat: TableSeat, stats: ChessSeatStatsDoc): void {
+export function applyStatsToSeat(seat: TableSeat, stats: ChessSeatStatsDoc): void {
   if (typeof stats.elo !== 'number' || !Number.isFinite(stats.elo)) return;
   seat.elo = stats.elo;
   const tier = getLeagueTierInfo(stats.elo);
@@ -49,8 +50,8 @@ function applyStatsToSeat(seat: TableSeat, stats: ChessSeatStatsDoc): void {
 }
 
 /**
- * Hydrates human seat stats and the top server leaderboard from RandSeed `platform.data`.
- * Fail-closed: never falls back to container-local files or fabricated leaderboard rows.
+ * Hydrates human seat stats and the top server leaderboard from RandSeed `platform.data`
+ * in parallel. Fail-closed: never falls back to container-local files or fabricated rows.
  */
 export async function hydrateSeatsAndLeaderboard(
   dataStore: ChessPlatformDataStore,
@@ -73,9 +74,15 @@ export async function hydrateSeatsAndLeaderboard(
     };
   }
 
-  for (const seat of seats) {
-    if (seat.kind !== 'human') continue;
-    const read = await dataStore.readSeatStats(seat.playerId);
+  const humanSeats = seats.filter((seat) => seat.kind === 'human');
+  const [seatReads, lbRes] = await Promise.all([
+    Promise.all(humanSeats.map((seat) => dataStore.readSeatStats(seat.playerId))),
+    dataStore.queryLeaderboard(sortBy, DEFAULT_LEADERBOARD_LIMIT),
+  ]);
+
+  for (let i = 0; i < humanSeats.length; i++) {
+    const seat = humanSeats[i];
+    const read = seatReads[i];
     persistence = read.outcome;
     if (read.outcome.status !== 'ready') {
       return {
@@ -93,7 +100,6 @@ export async function hydrateSeatsAndLeaderboard(
     }
   }
 
-  const lbRes = await dataStore.queryLeaderboard(sortBy, DEFAULT_LEADERBOARD_LIMIT);
   if (lbRes.outcome.status === 'ready') {
     leaderboard = lbRes.items;
   } else {
@@ -108,44 +114,59 @@ export async function hydrateSeatsAndLeaderboard(
 }
 
 /**
- * Hydrates a newly seated human player's persisted stats from `platform.data` after `join_seat`.
+ * Synchronously merges completed background IO results drained from `RoomAsyncWorker`
+ * into `AuthoritativeChessState`. Zero `await`; returns true if any view field changed.
  */
-export async function hydrateJoinedSeatStats(
-  dataStore: ChessPlatformDataStore,
+export function applyDrainedAsyncJobsToState(
   state: AuthoritativeChessState,
-  playerId: string
-): Promise<void> {
-  if (state.seatStats[playerId]) return;
-  const seat =
-    state.seats.w.playerId === playerId
-      ? state.seats.w
-      : state.seats.b.playerId === playerId
-        ? state.seats.b
-        : null;
-  if (!seat || seat.kind !== 'human') return;
+  drain: MatchAsyncDrain | null
+): boolean {
+  if (!drain) return false;
+  let changed = false;
 
-  const read = await dataStore.readSeatStats(playerId);
-  if (read.outcome.status !== 'ready') {
-    state.persistence = sanitizePersistenceOutcome(read.outcome);
-    return;
+  for (const job of drain.seatHydrations) {
+    state.persistence = sanitizePersistenceOutcome(job.outcome);
+    changed = true;
+    if (job.outcome.status !== 'ready') continue;
+    const seat =
+      state.seats.w.playerId === job.playerId
+        ? state.seats.w
+        : state.seats.b.playerId === job.playerId
+          ? state.seats.b
+          : null;
+    if (job.stats) {
+      state.seatStats[job.playerId] = job.stats;
+      if (seat && seat.kind === 'human') {
+        applyStatsToSeat(seat, job.stats);
+      }
+    } else if (seat && seat.kind === 'human' && !state.seatStats[job.playerId]) {
+      state.seatStats[job.playerId] = makeBaselineSeatStats(job.playerId, seat.elo);
+    }
   }
-  const stats = read.record && !read.record.deleted ? read.record.value : null;
-  if (stats) {
-    applyStatsToSeat(seat, stats);
-    state.seatStats[playerId] = stats;
-  } else {
-    state.seatStats[playerId] = makeBaselineSeatStats(playerId, seat.elo);
+
+  for (const lbJob of drain.leaderboardUpdates) {
+    state.persistence = sanitizePersistenceOutcome(lbJob.outcome);
+    changed = true;
+    if (lbJob.outcome.status === 'ready') {
+      state.leaderboardSortBy = lbJob.sortBy;
+      state.leaderboard = lbJob.items;
+    }
   }
+
+  if (drain.settlement) {
+    const { persistResult, leaderboard } = drain.settlement;
+    applySettlementResultSync(state, persistResult, leaderboard);
+    changed = true;
+  }
+
+  return changed;
 }
 
-/**
- * Applies server-persisted match settlement to authoritative state & refreshes the leaderboard.
- */
-export async function applySettlementAndRefreshLeaderboard(
-  dataStore: ChessPlatformDataStore,
+export function applySettlementResultSync(
   state: AuthoritativeChessState,
-  persistRes: MatchCompletionPersistenceResult
-): Promise<void> {
+  persistRes: MatchCompletionPersistenceResult,
+  refreshedLeaderboard: ChessSeatStatsDoc[] | null
+): void {
   state.persistence = sanitizePersistenceOutcome(persistRes);
 
   for (const [playerId, stats] of Object.entries(persistRes.settledSeatStats)) {
@@ -156,32 +177,7 @@ export async function applySettlementAndRefreshLeaderboard(
 
   state.ratingSettlement = persistRes.settlements.length > 0 ? persistRes.settlements : null;
 
-  if (persistRes.durableSaved) {
-    const lbRes = await dataStore.queryLeaderboard(
-      state.leaderboardSortBy,
-      DEFAULT_LEADERBOARD_LIMIT
-    );
-    if (lbRes.outcome.status === 'ready') {
-      state.leaderboard = lbRes.items;
-    }
+  if (refreshedLeaderboard) {
+    state.leaderboard = refreshedLeaderboard;
   }
-}
-
-/**
- * Refreshes `state.leaderboard` on demand from `platform.data` using the requested sort index.
- */
-export async function refreshRoomLeaderboard(
-  dataStore: ChessPlatformDataStore,
-  state: AuthoritativeChessState,
-  sortBy: 'elo' | 'seasonScore'
-): Promise<boolean> {
-  const normalizedSort: 'elo' | 'seasonScore' = sortBy === 'seasonScore' ? 'seasonScore' : 'elo';
-  const lbRes = await dataStore.queryLeaderboard(normalizedSort, DEFAULT_LEADERBOARD_LIMIT);
-  state.persistence = sanitizePersistenceOutcome(lbRes.outcome);
-  if (lbRes.outcome.status !== 'ready') {
-    return false;
-  }
-  state.leaderboardSortBy = normalizedSort;
-  state.leaderboard = lbRes.items;
-  return true;
 }

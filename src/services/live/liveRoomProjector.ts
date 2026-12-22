@@ -371,7 +371,7 @@ export function projectRoomSnapshotToTable(
         ? blackSeat
         : null;
 
-  const myStats = seatStatsMap.get(playerId);
+  const myStats = parseWireSeatStats(wire.viewerStats) ?? seatStatsMap.get(playerId);
   const rosterEntry = rosterById.get(playerId);
   const displayName =
     rosterEntry?.displayName?.trim() ||

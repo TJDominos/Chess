@@ -15,6 +15,7 @@ import {
   type RandseedShellStatus,
 } from '../contracts/chessBackendContract';
 import { soundEngine } from '../sound';
+import { mergeAndDeduplicateMatchHistory } from './roomLifecycleGuard';
 
 const LIVE_PLAYER_ID_KEY = 'chess_pro_live_player_id_v1';
 const LIVE_PLAYER_NAME_KEY = 'chess_pro_live_player_name_v1';
@@ -134,10 +135,27 @@ export function mergeHydratedHistory(
   existing: MatchHistoryRecord[],
   incoming: MatchHistoryRecord[]
 ): MatchHistoryRecord[] {
-  const hydratedById = new Map(
-    existing.filter((item) => item.moves.length > 0).map((item) => [item.tableId, item])
-  );
-  return incoming.map((item) => hydratedById.get(item.tableId) ?? item);
+  return mergeAndDeduplicateMatchHistory(existing, incoming);
+}
+
+export function tableSnapshotToHistoryRecord(table: RoomTableSnapshot): MatchHistoryRecord {
+  return {
+    tableId: table.tableId,
+    roomDoId: table.roomDoId,
+    playedAt: table.updatedAt || Date.now(),
+    mode: table.mode,
+    rated: table.rated,
+    timeControlId: table.timeControl.id,
+    status: table.status,
+    winner: table.winner,
+    white: table.seats.w,
+    black: table.seats.b,
+    plyCount: table.history.length,
+    initialFen: table.initialFen,
+    finalFen: table.fen,
+    moves: table.history,
+    settlement: table.ratingSettlement ?? [],
+  };
 }
 
 export function playTableMoveSound(

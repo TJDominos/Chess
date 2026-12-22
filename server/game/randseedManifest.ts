@@ -13,6 +13,9 @@ export function buildChessGameManifest(): RandseedGameManifest {
     maxPlayers: 2,
     tickRateHz: 5,
     persistentTable: false,
+    playerViewMode: 'private',
+    playerViewSchemaVersion: 1,
+    activeRosterVersion: 1,
     guardedHumanActions: ['move', 'join_seat'],
     optionsSchema: {
       type: 'object',

@@ -11,7 +11,6 @@ import {
   TIME_CONTROLS,
   type BotLevel,
   type ChessActionPayload,
-  type ChessColor,
   type RoomMode,
   type SidePreference,
   type TableSeat,
@@ -34,13 +33,18 @@ import {
   makeHumanSeat,
 } from './chessRulesReducer.ts';
 import {
-  applySettlementAndRefreshLeaderboard,
-  hydrateJoinedSeatStats,
+  advanceAuthoritativeClock,
+  BOT_THINK_DELAY_SEC,
+  resolveAuthoritativeTimestampMs,
+} from './clockController.ts';
+import { ChessViewProjectionCache } from './playerViewProjector.ts';
+import { buildChessGameManifest, buildMatchResultUnits } from './randseedManifest.ts';
+import { RoomAsyncWorker } from './roomAsyncWorker.ts';
+import {
+  applyDrainedAsyncJobsToState,
   hydrateSeatsAndLeaderboard,
-  refreshRoomLeaderboard,
   sanitizePersistenceOutcome,
 } from './serverStatsSync.ts';
-import { buildChessGameManifest, buildMatchResultUnits } from './randseedManifest.ts';
 import type {
   AuthoritativeChessState,
   RandseedActionResult,
@@ -49,9 +53,27 @@ import type {
   RandseedTickContext,
 } from './types.ts';
 
+function resolveEffectiveRoster(
+  state: AuthoritativeChessState,
+  players?: readonly string[]
+): readonly string[] {
+  if (players !== undefined) {
+    return players;
+  }
+  const fallback: string[] = [];
+  if (state.seats.w.kind === 'human') fallback.push(state.seats.w.playerId);
+  if (state.seats.b.kind === 'human' && !fallback.includes(state.seats.b.playerId)) {
+    fallback.push(state.seats.b.playerId);
+  }
+  return fallback;
+}
+
 export function createRandseedChessGameServer(
   dataStore: ChessPlatformDataStore = chessPlatformDataStore
 ) {
+  const asyncWorker = new RoomAsyncWorker(dataStore);
+  const viewCache = new ChessViewProjectionCache();
+
   return {
     durability: 'checkpoint' as const,
 
@@ -82,14 +104,21 @@ export function createRandseedChessGameServer(
         seat1 = makeBotSeat(botLevel ?? 'club');
       }
 
-      // Hydrate durable Elo/stats & leaderboard from platform.data (fail-closed: never fall back to local files/memory)
+      // Parallel hydration on room creation (0 cloud writes, fail-closed)
       const hydrated = await hydrateSeatsAndLeaderboard(dataStore, [seat0, seat1], 'elo');
+      asyncWorker.updateCachesFromHydration(
+        hydrated.seatStats,
+        'elo',
+        hydrated.leaderboard,
+        hydrated.persistence
+      );
 
       const firstIsWhite =
         sidePref === 'white' ? true : sidePref === 'black' ? false : firstCoinFlip;
 
       const state: AuthoritativeChessState = {
         version: 1,
+        viewRev: 1,
         matchId: config.matchId || `room-do-${rngSeed.toString(16)}`,
         mode,
         rated: opts.rated ?? true,
@@ -109,6 +138,8 @@ export function createRandseedChessGameServer(
           whiteMs: tc.initialMs,
           blackMs: tc.initialMs,
           lastElapsedSeconds: 0,
+          lastServerTimeMs: 0,
+          turnDeadlineServerMs: null,
         },
         history: [],
         drawOfferBy: null,
@@ -116,69 +147,45 @@ export function createRandseedChessGameServer(
         rngSeed,
         processedActionIds: [],
         countdownRemainingSec: opts.skipCountdown ? 0 : 3.0,
-        botThinkRemainingSec: 0.45,
+        botThinkRemainingSec: BOT_THINK_DELAY_SEC,
         resultEmitted: false,
         persistence: hydrated.persistence,
       };
 
+      const playerViews = viewCache.projectForRoster(state, config.players);
+
       return {
         state,
+        playerViews,
         joinable: mode === 'pvp' && config.players.length < 2,
       };
     },
 
-    async tick(
+    tick(
       ctx: RandseedTickContext,
-      rawState: AuthoritativeChessState
-    ): Promise<TickResult<AuthoritativeChessState>> {
+      rawState: AuthoritativeChessState,
+      players?: readonly string[]
+    ): TickResult<AuthoritativeChessState> {
       const state: AuthoritativeChessState = structuredClone(rawState);
-      const tc = TIME_CONTROLS[state.timeControlId];
-      const deltaSec = Math.max(0, ctx.elapsedSeconds - state.clocks.lastElapsedSeconds);
-      state.clocks.lastElapsedSeconds = ctx.elapsedSeconds;
-
+      if (typeof state.viewRev !== 'number') {
+        state.viewRev = 1;
+      }
       const actionResults: RandseedActionResult[] = [];
       let stateChanged = false;
 
-      // 1. Advance 3-2-1 start countdown, then immediately start authoritative clocks
-      let clockDeltaSec = deltaSec;
-      if (state.status === 'active' && state.countdownRemainingSec > 0) {
-        const prevCountdown = state.countdownRemainingSec;
-        const prevCeil = Math.ceil(prevCountdown);
-        state.countdownRemainingSec = Math.max(0, prevCountdown - deltaSec);
-        clockDeltaSec = Math.max(0, deltaSec - prevCountdown);
-        if (
-          Math.ceil(state.countdownRemainingSec) !== prevCeil ||
-          state.countdownRemainingSec === 0
-        ) {
-          stateChanged = true;
-        }
+      // 0. Synchronously drain completed background IO jobs (0ms, zero await!)
+      const drained = asyncWorker.drainCompletedJobs(state.matchId);
+      if (applyDrainedAsyncJobsToState(state, drained)) {
+        stateChanged = true;
       }
 
-      if (
-        state.status === 'active' &&
-        state.countdownRemainingSec <= 0 &&
-        tc.initialMs > 0 &&
-        clockDeltaSec > 0
-      ) {
-        const deltaMs = Math.round(clockDeltaSec * 1000);
-        if (state.turn === 'w') {
-          state.clocks.whiteMs = Math.max(0, state.clocks.whiteMs - deltaMs);
-          if (state.clocks.whiteMs === 0) {
-            state.status = 'timeout';
-            state.winner = 'b';
-            stateChanged = true;
-          }
-        } else {
-          state.clocks.blackMs = Math.max(0, state.clocks.blackMs - deltaMs);
-          if (state.clocks.blackMs === 0) {
-            state.status = 'timeout';
-            state.winner = 'w';
-            stateChanged = true;
-          }
-        }
+      // 1. Advance authoritative clock & settle timeout BEFORE action validation
+      const clockRes = advanceAuthoritativeClock(state, ctx);
+      if (clockRes.stateChanged) {
+        stateChanged = true;
       }
 
-      // 2. Apply player inputs (emit actionResults strictly for wire-submitted input.actionId)
+      // 2. Validate & apply player inputs atomically (zero mutation on reject)
       for (const input of ctx.inputs) {
         const wireActionId = typeof input.actionId === 'string' ? input.actionId : undefined;
         const dedupId = wireActionId ?? input.data?.actionId;
@@ -192,30 +199,31 @@ export function createRandseedChessGameServer(
 
         if (input.data?.type === 'request_leaderboard') {
           const sortBy = input.data.sortBy === 'seasonScore' ? 'seasonScore' : 'elo';
-          const refreshed = await refreshRoomLeaderboard(dataStore, state, sortBy);
+          state.leaderboardSortBy = sortBy;
+          const cached = asyncWorker.getCachedLeaderboard(sortBy);
+          if (cached) {
+            state.leaderboard = cached;
+          }
+          // Trigger non-blocking refresh; fresh results land on the next idle tick
+          asyncWorker.scheduleLeaderboardRefresh(state.matchId, sortBy, { force: true });
           stateChanged = true;
           if (dedupId) {
             state.processedActionIds.push(dedupId);
             if (state.processedActionIds.length > 128) state.processedActionIds.shift();
           }
           if (wireActionId) {
-            actionResults.push(
-              refreshed
-                ? { actionId: wireActionId, status: 'applied' }
-                : {
-                    actionId: wireActionId,
-                    status: 'rejected',
-                    code: state.persistence.errorCode ?? 'LEADERBOARD_UNAVAILABLE',
-                  }
-            );
+            actionResults.push({ actionId: wireActionId, status: 'applied' });
           }
           continue;
         }
 
-        const applied = applyChessPlayerAction(state, input.playerId, input.data);
+        const beforeAction = structuredClone(state);
+        const applied = applyChessPlayerAction(state, input.playerId, input.data, {
+          serverTimeMs: ctx.serverTimeMs,
+        });
         if (applied.accepted) {
           if (input.data?.type === 'join_seat') {
-            await hydrateJoinedSeatStats(dataStore, state, input.playerId);
+            asyncWorker.scheduleSeatHydration(state.matchId, input.playerId, { force: true });
           }
           stateChanged = true;
           if (dedupId) {
@@ -227,12 +235,16 @@ export function createRandseedChessGameServer(
           if (wireActionId) {
             actionResults.push({ actionId: wireActionId, status: 'applied' });
           }
-        } else if (wireActionId) {
-          actionResults.push({
-            actionId: wireActionId,
-            status: 'rejected',
-            code: applied.reason ?? 'INVALID_ACTION',
-          });
+        } else {
+          // Strict atomic rollback: guarantee zero state change on rejected action
+          Object.assign(state, beforeAction);
+          if (wireActionId) {
+            actionResults.push({
+              actionId: wireActionId,
+              status: 'rejected',
+              code: applied.reason ?? 'INVALID_ACTION',
+            });
+          }
         }
       }
 
@@ -240,7 +252,10 @@ export function createRandseedChessGameServer(
       if (state.status === 'active' && state.countdownRemainingSec <= 0) {
         const activeSeat = state.seats[state.turn];
         if (activeSeat.kind === 'bot') {
-          state.botThinkRemainingSec = Math.max(0, state.botThinkRemainingSec - clockDeltaSec);
+          state.botThinkRemainingSec = Math.max(
+            0,
+            state.botThinkRemainingSec - clockRes.clockDeltaSec
+          );
           if (!ctx.skipInlineBotMove && state.botThinkRemainingSec <= 0) {
             const moveUci = chooseBotMoveUci(
               state.fen,
@@ -248,27 +263,28 @@ export function createRandseedChessGameServer(
               state.rngSeed ^ (state.history.length * 2654435761)
             );
             if (moveUci) {
-              const res = applyChessPlayerAction(state, activeSeat.playerId, {
-                type: 'move',
-                uci: moveUci,
-              });
+              const res = applyChessPlayerAction(
+                state,
+                activeSeat.playerId,
+                { type: 'move', uci: moveUci },
+                { serverTimeMs: ctx.serverTimeMs }
+              );
               if (res.accepted) {
                 stateChanged = true;
-                state.botThinkRemainingSec = 0.45;
               }
             }
           }
         }
       }
 
-      // 4. Emit Result Units v1 once & durably persist match + seat progression via platform.data
+      // 4. Emit Result Units v1 once & schedule non-blocking durable settlement
       let resultUnits: RandseedResultUnit[] | undefined;
       if (state.status !== 'active' && !state.resultEmitted) {
         state.resultEmitted = true;
         stateChanged = true;
         resultUnits = buildMatchResultUnits(state);
 
-        const persistOutcome = await dataStore.persistMatchCompletion({
+        asyncWorker.scheduleMatchSettlement({
           matchId: state.matchId,
           mode: state.mode,
           timeControlId: state.timeControlId,
@@ -277,7 +293,8 @@ export function createRandseedChessGameServer(
           plyCount: state.history.length,
           rated: state.rated,
           finalFen: state.fen,
-          completedAtMs: ctx.serverTimeMs ?? Date.now(),
+          completedAtMs: resolveAuthoritativeTimestampMs(state, ctx),
+          leaderboardSortBy: state.leaderboardSortBy,
           white: {
             playerId: state.seats.w.playerId,
             kind: state.seats.w.kind,
@@ -289,15 +306,23 @@ export function createRandseedChessGameServer(
             elo: state.seats.b.elo,
           },
         });
-        await applySettlementAndRefreshLeaderboard(dataStore, state, persistOutcome);
       }
+
+      if (stateChanged) {
+        state.viewRev += 1;
+      }
+
+      const roster = resolveEffectiveRoster(state, players);
+      const playerViews = viewCache.projectForRoster(state, roster);
 
       return {
         state,
+        playerViews,
         broadcasts: stateChanged
           ? [
               {
                 type: 'state',
+                viewRev: state.viewRev,
                 fen: state.fen,
                 status: state.status,
                 persistence: state.persistence,
@@ -314,22 +339,38 @@ export function createRandseedChessGameServer(
 
     onPlayerJoin(
       playerId: string,
-      state: AuthoritativeChessState
+      state: AuthoritativeChessState,
+      players?: readonly string[]
     ): PlayerEventResult<AuthoritativeChessState> {
       const next = structuredClone(state);
+      next.viewRev = (typeof next.viewRev === 'number' ? next.viewRev : 0) + 1;
       if (next.seats.w.playerId === playerId) next.seats.w.connected = true;
       if (next.seats.b.playerId === playerId) next.seats.b.connected = true;
-      return { state: next, joinable: false };
+      // Non-blocking background refresh so returning players receive latest cross-room cloud Elo/stats
+      asyncWorker.scheduleSeatHydration(next.matchId, playerId, { force: true });
+      const roster = resolveEffectiveRoster(next, players);
+      return {
+        state: next,
+        playerViews: viewCache.projectForRoster(next, roster),
+        joinable: false,
+      };
     },
 
     onPlayerLeave(
       playerId: string,
-      state: AuthoritativeChessState
+      state: AuthoritativeChessState,
+      players?: readonly string[]
     ): PlayerEventResult<AuthoritativeChessState> {
       const next = structuredClone(state);
+      next.viewRev = (typeof next.viewRev === 'number' ? next.viewRev : 0) + 1;
       if (next.seats.w.playerId === playerId) next.seats.w.connected = false;
       if (next.seats.b.playerId === playerId) next.seats.b.connected = false;
-      return { state: next, joinable: false };
+      const roster = resolveEffectiveRoster(next, players);
+      return {
+        state: next,
+        playerViews: viewCache.projectForRoster(next, roster),
+        joinable: false,
+      };
     },
 
     isGameOver(state: AuthoritativeChessState): GameResult {
@@ -362,14 +403,19 @@ export function createRandseedChessGameServer(
 
     async onCommand(
       cmd: GameCommand<Record<string, unknown>>,
-      state: AuthoritativeChessState
+      state: AuthoritativeChessState,
+      players?: readonly string[]
     ): Promise<CommandResult<AuthoritativeChessState>> {
       const next = structuredClone(state);
+      next.viewRev = (typeof next.viewRev === 'number' ? next.viewRev : 0) + 1;
+      const roster = resolveEffectiveRoster(next, players);
+
       if (cmd.type === 'read_seat_stats' && typeof cmd.data?.playerId === 'string') {
         const res = await dataStore.readSeatStats(cmd.data.playerId);
         next.persistence = sanitizePersistenceOutcome(res.outcome);
         return {
           state: next,
+          playerViews: viewCache.projectForRoster(next, roster),
           broadcasts: [
             {
               type: 'seat_stats',
@@ -390,6 +436,7 @@ export function createRandseedChessGameServer(
         }
         return {
           state: next,
+          playerViews: viewCache.projectForRoster(next, roster),
           broadcasts: [
             {
               type: 'leaderboard',
@@ -406,6 +453,7 @@ export function createRandseedChessGameServer(
         next.persistence = sanitizePersistenceOutcome(res.outcome);
         return {
           state: next,
+          playerViews: viewCache.projectForRoster(next, roster),
           broadcasts: [
             {
               type: 'recent_matches',
@@ -415,10 +463,22 @@ export function createRandseedChessGameServer(
           ],
         };
       }
-      return { state: next, broadcasts: [] };
+      return {
+        state: next,
+        playerViews: viewCache.projectForRoster(next, roster),
+        broadcasts: [],
+      };
+    },
+
+    flushBackgroundJobs: () => asyncWorker.flushAll(),
+    resetInMemoryCaches: () => {
+      asyncWorker.resetAll();
+      viewCache.clear();
     },
   } satisfies GameServer<AuthoritativeChessState, ChessActionPayload, Record<string, unknown>> & {
     applyPlayerAction: typeof applyChessPlayerAction;
+    flushBackgroundJobs: () => Promise<void>;
+    resetInMemoryCaches: () => void;
   };
 }
 

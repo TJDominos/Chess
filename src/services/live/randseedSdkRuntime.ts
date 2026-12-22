@@ -24,6 +24,7 @@ import { getAllLegalMovesUci } from '../../shared/chessEngine';
 import type { ChessActionPayload, ChessColor, RoomTableSnapshot } from '../../shared/types';
 import type { RandseedShellStatus } from '../contracts/chessBackendContract';
 import { soundEngine } from '../sound';
+import { resolveRoomBaseUrl } from './roomLifecycleGuard';
 
 export const RANDSEED_GAME_SDK_VERSION = '0.16.6' as const;
 
@@ -291,7 +292,7 @@ export async function queryRandseedArchiveHistory(
   if (!gameId) return null;
   return fetchPlayerMatchHistory({
     gameId,
-    baseUrl: new URL('./', window.location.href).href,
+    baseUrl: resolveRoomBaseUrl(),
     limit,
     offset,
   });
@@ -305,7 +306,7 @@ export async function queryRandseedArchiveReplay(
   return fetchMatchReplay({
     gameId,
     matchId,
-    baseUrl: new URL('./', window.location.href).href,
+    baseUrl: resolveRoomBaseUrl(),
   });
 }
 

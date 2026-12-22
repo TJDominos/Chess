@@ -23,6 +23,7 @@ import {
 } from '../../shared/actionGuard';
 import type { ChessActionPayload, ChessColor } from '../../shared/types';
 import { refreshRandseedRoomSession } from './randseedSdkRuntime';
+import { resolveRoomBaseUrl } from './roomLifecycleGuard';
 
 const GUARDED_HUMAN_ACTIONS = new Set<ChessActionPayload['type']>(['move', 'join_seat']);
 
@@ -167,6 +168,8 @@ export class RandseedRoomSessionAdapter {
   private latestSnapshot: RoomSnapshot | null = null;
   private latestState: AuthoritativeWireState | null = null;
   private pendingActionId: string | null = null;
+  private terminalClosed = false;
+  private awaitingFreshSnapshot = true;
   private callbacks: RandseedRoomAdapterCallbacks;
 
   constructor(callbacks: RandseedRoomAdapterCallbacks, matchOptions?: Record<string, JsonValue>) {
@@ -185,16 +188,23 @@ export class RandseedRoomSessionAdapter {
 
     try {
       this.roomClient = new RoomClient({
-        baseUrl: new URL('./', window.location.href).href,
+        baseUrl: resolveRoomBaseUrl(),
         ...(matchOptions ? { matchOptions } : {}),
         refreshSession: () => refreshRandseedRoomSession(),
         onStatusChange: (status) => {
-          if (status !== 'connected') {
+          if (this.terminalClosed) return;
+          if (status === 'error') {
+            this.terminalClosed = true;
+            this.awaitingFreshSnapshot = true;
+            this.setPendingAction(null);
+          } else if (status !== 'connected') {
+            this.awaitingFreshSnapshot = true;
             this.setPendingAction(null);
           }
           this.callbacks.onStatusChange?.(status);
         },
         onPlayersChanged: (players) => {
+          if (this.terminalClosed) return;
           this.callbacks.onPlayersChanged?.(players);
         },
         onSnapshot: (snapshot) => {
@@ -204,6 +214,7 @@ export class RandseedRoomSessionAdapter {
           this.previousAgentView = null;
         },
         onError: (err) => {
+          if (this.terminalClosed) return;
           this.callbacks.onError?.(err);
         },
         ...(callbacks.onJoinDiagnosticError
@@ -229,6 +240,8 @@ export class RandseedRoomSessionAdapter {
 
   get isReadyForInput(): boolean {
     return (
+      !this.terminalClosed &&
+      !this.awaitingFreshSnapshot &&
       this.roomClient !== null &&
       this.roomClient.status === 'connected' &&
       this.latestSnapshot !== null &&
@@ -367,6 +380,8 @@ export class RandseedRoomSessionAdapter {
   }
 
   disconnect(): void {
+    this.terminalClosed = true;
+    this.awaitingFreshSnapshot = true;
     this.previousAgentView = null;
     this.latestSnapshot = null;
     this.latestState = null;
@@ -400,6 +415,10 @@ export class RandseedRoomSessionAdapter {
   }
 
   private handleSnapshot(snapshot: RoomSnapshot): void {
+    // Terminal state (closed/error) MUST NEVER be reopened by a late snapshot
+    if (this.terminalClosed || !this.roomClient || this.roomClient.status === 'error') {
+      return;
+    }
     const validatedState = readRoomSnapshotState(snapshot, isAuthoritativeWireState);
     if (this.latestSnapshot && this.latestSnapshot.matchId !== snapshot.matchId) {
       this.setPendingAction(null);
@@ -413,6 +432,9 @@ export class RandseedRoomSessionAdapter {
     }
     this.latestSnapshot = snapshot;
     this.latestState = validatedState;
+    if (this.roomClient.status === 'connected') {
+      this.awaitingFreshSnapshot = false;
+    }
     this.callbacks.onValidatedState?.(validatedState, snapshot);
 
     if (snapshot.agentPlayer || snapshot.agentPlayerViewStatus === 'ready') {

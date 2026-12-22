@@ -56,6 +56,8 @@ export type RandseedGameResult = GameResult;
 
 export interface AuthoritativeChessState {
   version: number;
+  /** Monotonic projection revision incremented on every state or private-view data mutation. */
+  viewRev: number;
   matchId: string;
   mode: RoomMode;
   rated: boolean;
@@ -81,6 +83,10 @@ export interface AuthoritativeChessState {
     whiteMs: number;
     blackMs: number;
     lastElapsedSeconds: number;
+    /** Last host-supplied `serverTimeMs` (0 if none received yet). */
+    lastServerTimeMs: number;
+    /** Authoritative `serverTimeMs` deadline for the active turn, or null if untimed/paused. */
+    turnDeadlineServerMs: number | null;
   };
   history: MoveRecord[];
   drawOfferBy: ChessColor | null;
