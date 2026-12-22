@@ -370,12 +370,38 @@ test('Suite 6: package.json / package-lock.json SDK parity and built artifacts c
     `package-lock.json server-sdk resolved must pin commit ${expectedServerCommit}`
   );
 
-  const distHtml = path.join(root, 'dist/index.html');
+  const distDir = path.join(root, 'dist');
+  const distHtml = path.join(distDir, 'index.html');
   const serverBundle = path.join(root, 'build/server.mjs');
   assert.ok(fs.existsSync(distHtml) && fs.statSync(distHtml).size > 0, 'dist/index.html must exist and be non-empty');
   assert.ok(
     fs.existsSync(serverBundle) && fs.statSync(serverBundle).size > 0,
     'build/server.mjs must exist and be non-empty'
+  );
+
+  const indexHtmlSource = fs.readFileSync(distHtml, 'utf8');
+  const entryAndPreloadRefs = [
+    ...indexHtmlSource.matchAll(/<script[^>]+type=["']module["'][^>]+src=["']([^"']+)["']/gi),
+    ...indexHtmlSource.matchAll(/<link[^>]+rel=["']modulepreload["'][^>]+href=["']([^"']+)["']/gi),
+  ].map((match) => match[1]);
+  assert.ok(entryAndPreloadRefs.length >= 1, 'dist/index.html must reference an entry module script');
+
+  const combinedEntryJs = entryAndPreloadRefs
+    .map((ref) => {
+      const target = path.join(distDir, ref.replace(/^\/+/, ''));
+      assert.ok(fs.existsSync(target), `referenced entry/preloaded script must exist: ${ref}`);
+      return fs.readFileSync(target, 'utf8');
+    })
+    .join('\n');
+  assert.ok(
+    combinedEntryJs.includes('X-RandSeed-Room-Membership-V1') &&
+      combinedEntryJs.includes('membershipRevision'),
+    'entry or modulepreloaded JS must include real Room membership transport'
+  );
+  assert.equal(
+    combinedEntryJs.includes('MockChessBackendClient'),
+    false,
+    'production entry bundle must exclude MockChessBackendClient'
   );
 
   const serverBundleSource = fs.readFileSync(serverBundle, 'utf8');

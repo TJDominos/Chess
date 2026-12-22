@@ -7,7 +7,7 @@ export const LOCALE_OPTIONS: Array<{ code: Locale; short: string; label: string 
   { code: 'fr', short: 'FR', label: 'Français' },
 ];
 
-const LOCALE_STORAGE_KEY = 'rookline_locale_v1';
+const LOCALE_STORAGE_KEY = 'chess_pro_locale_v1';
 
 export function detectInitialLocale(): Locale {
   try {

@@ -113,7 +113,9 @@ export default async function versionBuildScenario({ assert }) {
 
   // 5. Verify production browser output (including SDK, vendor, and lazy chunks) has zero shell escapes
   const distDir = path.join(root, 'dist');
-  assert.ok(fs.existsSync(path.join(distDir, 'index.html')));
+  const indexHtmlPath = path.join(distDir, 'index.html');
+  assert.ok(fs.existsSync(indexHtmlPath));
+  const indexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
   const distCodeFiles = walkFiles(distDir).filter((f) =>
     BROWSER_CODE_EXTS.has(path.extname(f).toLowerCase())
   );
@@ -124,4 +126,36 @@ export default async function versionBuildScenario({ assert }) {
       assert.equal(lowered.includes(pattern), false);
     }
   }
+
+  // 6. Verify Open Room requirement: Room membership transport ships in an entry module
+  //    or a `<link rel="modulepreload">` preloaded JS chunk referenced by `dist/index.html`,
+  //    and MockChessBackendClient is strictly excluded from production output.
+  const entryAndPreloadRefs = [
+    ...indexHtml.matchAll(/<script[^>]+type=["']module["'][^>]+src=["']([^"']+)["']/gi),
+    ...indexHtml.matchAll(/<link[^>]+rel=["']modulepreload["'][^>]+href=["']([^"']+)["']/gi),
+  ].map((match) => match[1]);
+  assert.ok(entryAndPreloadRefs.length >= 1);
+
+  let foundMembershipHeader = false;
+  let foundMembershipRevision = false;
+  let foundRoomProtocolHeader = false;
+  for (const ref of entryAndPreloadRefs) {
+    const relPath = ref.replace(/^\/+/, '');
+    const chunkPath = path.join(distDir, relPath);
+    assert.ok(fs.existsSync(chunkPath));
+    const chunkCode = fs.readFileSync(chunkPath, 'utf8');
+    if (chunkCode.includes('X-RandSeed-Room-Membership-V1')) {
+      foundMembershipHeader = true;
+    }
+    if (chunkCode.includes('membershipRevision')) {
+      foundMembershipRevision = true;
+    }
+    if (chunkCode.includes('X-RandSeed-Room-Protocol')) {
+      foundRoomProtocolHeader = true;
+    }
+    assert.equal(chunkCode.includes('MockChessBackendClient'), false);
+  }
+  assert.equal(foundMembershipHeader, true);
+  assert.equal(foundMembershipRevision, true);
+  assert.equal(foundRoomProtocolHeader, true);
 }

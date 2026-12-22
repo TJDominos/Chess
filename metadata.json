@@ -1,5 +1,5 @@
 {
-  "name": "Rookline Chess",
+  "name": "Chess Pro",
   "description": "Multiplayer chess platform with on-demand room tables, calibrated bot rooms, Randseed Agent integration, live spectating, and World Chess League Elo rankings.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

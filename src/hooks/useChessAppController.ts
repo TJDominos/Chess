@@ -25,8 +25,8 @@ import type {
 } from '../shared/types';
 import { useChessClient } from './useChessClient';
 
-const ASSIST_GUIDES_KEY = 'rookline_assist_guides_v1';
-const ASSIST_THREATS_KEY = 'rookline_assist_threats_v1';
+const ASSIST_GUIDES_KEY = 'chess_pro_assist_guides_v1';
+const ASSIST_THREATS_KEY = 'chess_pro_assist_threats_v1';
 const EMPTY_STRING_ARRAY: string[] = [];
 
 function loadSavedBoolean(key: string, fallback: boolean): boolean {

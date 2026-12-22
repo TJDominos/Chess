@@ -2,14 +2,45 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
-export default defineConfig(({ command }) => {
+function isLocalEditionSelected(mode: string): boolean {
+  const env = { ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env };
+  const rawEdition = String(env.VITE_APP_EDITION ?? '').trim().toLowerCase();
+  if (rawEdition === 'local' || rawEdition === 'mock') {
+    return true;
+  }
+  if (rawEdition === 'platform' || rawEdition === 'live') {
+    return false;
+  }
+  const rawBackend = String(env.VITE_BACKEND_MODE ?? '').trim().toLowerCase();
+  return rawBackend === 'mock' || rawBackend === 'local';
+}
+
+export default defineConfig(({ command, mode }) => {
+  const useMockBackend = isLocalEditionSelected(mode);
+  const mockLoaderPath = path.resolve(__dirname, 'src/services/mockBackendLoader.ts');
+
   return {
     ...(command === 'build'
       ? { define: { 'process.env.NODE_ENV': JSON.stringify('production') } }
       : {}),
     plugins: [
+      {
+        name: 'resolve-chess-backend-edition',
+        enforce: 'pre',
+        resolveId(source, importer) {
+          if (
+            useMockBackend &&
+            source === './liveBackendLoader' &&
+            importer &&
+            importer.replace(/\\/g, '/').endsWith('/src/services/createChessBackend.ts')
+          ) {
+            return mockLoaderPath;
+          }
+          return null;
+        },
+      },
       react(),
       tailwindcss(),
       // Copies src/assets into dist/ so root-relative URLs like

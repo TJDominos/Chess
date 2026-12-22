@@ -309,7 +309,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         >
           <defs>
             <marker
-              id="rookline-hint-arrow"
+              id="chess-pro-hint-arrow"
               markerWidth="4.2"
               markerHeight="4.2"
               refX="2.4"
@@ -328,7 +328,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             strokeOpacity="0.85"
             strokeWidth="18"
             strokeLinecap="round"
-            markerEnd="url(#rookline-hint-arrow)"
+            markerEnd="url(#chess-pro-hint-arrow)"
           />
         </svg>
       )}
