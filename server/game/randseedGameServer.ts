@@ -187,57 +187,52 @@ export function createRandseedChessGameServer(
       }
 
       // 2. Validate & apply player inputs atomically (zero mutation on reject)
+      const seenTickActionIds = new Set<string>();
+      let moveAppliedThisTick = false;
       for (const input of ctx.inputs) {
         const wireActionId = typeof input.actionId === 'string' ? input.actionId : undefined;
-        const dedupId = wireActionId ?? input.data?.actionId;
+        if (wireActionId && seenTickActionIds.has(wireActionId)) continue;
+        if (wireActionId) seenTickActionIds.add(wireActionId);
 
+        const dedupId = wireActionId ?? input.data?.actionId;
         if (dedupId && state.processedActionIds.includes(dedupId)) {
-          if (wireActionId) {
-            actionResults.push({ actionId: wireActionId, status: 'applied' });
-          }
+          if (wireActionId) actionResults.push({ actionId: wireActionId, status: 'applied' });
           continue;
         }
 
-        if (input.data?.type === 'request_leaderboard') {
+        const inputActionType = input.data?.type ?? input.data?.action;
+        if (inputActionType === 'request_leaderboard') {
           const sortBy = input.data.sortBy === 'seasonScore' ? 'seasonScore' : 'elo';
           state.leaderboardSortBy = sortBy;
           const cached = asyncWorker.getCachedLeaderboard(sortBy);
-          if (cached) {
-            state.leaderboard = cached;
-          }
-          // Trigger non-blocking refresh; fresh results land on the next idle tick
+          if (cached) state.leaderboard = cached;
           asyncWorker.scheduleLeaderboardRefresh(state.matchId, sortBy, { force: true });
           stateChanged = true;
           if (dedupId) {
             state.processedActionIds.push(dedupId);
             if (state.processedActionIds.length > 128) state.processedActionIds.shift();
           }
-          if (wireActionId) {
-            actionResults.push({ actionId: wireActionId, status: 'applied' });
-          }
+          if (wireActionId) actionResults.push({ actionId: wireActionId, status: 'applied' });
           continue;
         }
 
         const beforeAction = structuredClone(state);
         const applied = applyChessPlayerAction(state, input.playerId, input.data, {
           serverTimeMs: ctx.serverTimeMs,
+          requireActionGuard: true,
         });
         if (applied.accepted) {
-          if (input.data?.type === 'join_seat') {
+          if (inputActionType === 'move') moveAppliedThisTick = true;
+          if (inputActionType === 'join_seat') {
             asyncWorker.scheduleSeatHydration(state.matchId, input.playerId, { force: true });
           }
           stateChanged = true;
           if (dedupId) {
             state.processedActionIds.push(dedupId);
-            if (state.processedActionIds.length > 128) {
-              state.processedActionIds.shift();
-            }
+            if (state.processedActionIds.length > 128) state.processedActionIds.shift();
           }
-          if (wireActionId) {
-            actionResults.push({ actionId: wireActionId, status: 'applied' });
-          }
+          if (wireActionId) actionResults.push({ actionId: wireActionId, status: 'applied' });
         } else {
-          // Strict atomic rollback: guarantee zero state change on rejected action
           Object.assign(state, beforeAction);
           if (wireActionId) {
             actionResults.push({
@@ -249,8 +244,8 @@ export function createRandseedChessGameServer(
         }
       }
 
-      // 3. Server-driven Bot seat countdown & inline deterministic move
-      if (state.status === 'active' && state.countdownRemainingSec <= 0) {
+      // 3. Server-driven Bot seat countdown & inline move (never collides in same tick as human move)
+      if (!moveAppliedThisTick && state.status === 'active' && state.countdownRemainingSec <= 0) {
         const activeSeat = state.seats[state.turn];
         if (activeSeat.kind === 'bot') {
           state.botThinkRemainingSec = Math.max(
@@ -268,11 +263,9 @@ export function createRandseedChessGameServer(
                 state,
                 activeSeat.playerId,
                 { type: 'move', uci: moveUci },
-                { serverTimeMs: ctx.serverTimeMs }
+                { serverTimeMs: ctx.serverTimeMs, requireActionGuard: false }
               );
-              if (res.accepted) {
-                stateChanged = true;
-              }
+              if (res.accepted) stateChanged = true;
             }
           }
         }

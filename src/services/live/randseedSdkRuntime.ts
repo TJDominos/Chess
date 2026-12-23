@@ -26,7 +26,7 @@ import type { RandseedShellStatus } from '../contracts/chessBackendContract';
 import { soundEngine } from '../sound';
 import { resolveRoomBaseUrl } from './roomLifecycleGuard';
 
-export const RANDSEED_GAME_SDK_VERSION = '0.17.0' as const;
+export const RANDSEED_GAME_SDK_VERSION = '0.18.0' as const;
 
 let runtimeClientInstance: RuntimeClient | null = null;
 let runtimeAudioBound = false;
@@ -451,7 +451,7 @@ export function createChessAgentBridge(params: {
         return { accepted: false, reason: 'INVALID_ACTION_OBJECT' };
       }
       const actionObj = rawAction as Record<string, JsonValue>;
-      const type = actionObj.type;
+      const type = actionObj.type ?? actionObj.action;
       if (
         type !== 'move' &&
         type !== 'join_seat' &&
@@ -465,8 +465,10 @@ export function createChessAgentBridge(params: {
 
       const payload: ChessActionPayload = {
         type,
+        ...(type === 'move' || type === 'join_seat' ? { action: type } : {}),
         uci: typeof actionObj.uci === 'string' ? actionObj.uci : undefined,
         seat: actionObj.seat === 'w' || actionObj.seat === 'b' ? actionObj.seat : undefined,
+        actionGuard: typeof actionObj.actionGuard === 'string' ? actionObj.actionGuard : undefined,
       };
       const accepted = params.dispatchAction(payload);
       return {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ChessColor } from '../shared/types';
+import { resolveSmartSquarePick } from './boardPicking';
 import { createBoardSceneRig } from './boardSceneBuilder';
 import { createBoardSyncHandlers } from './boardPiecesSync';
 import {
@@ -146,37 +147,21 @@ export function mountChessBoardRuntime(
       .map((h) => ({
         square: h.object.userData.square as string | undefined,
         color: h.object.userData.pieceColor as ChessColor | undefined,
+        hitY: h.point.y,
       }))
-      .filter((p): p is { square: string; color: ChessColor } => Boolean(p.square && p.color));
-
-    const closestPiece = hitPieces[0] ?? null;
-
-    if (snap.selectedSquare && snap.legalTargets.length > 0) {
-      const legalSet = new Set(snap.legalTargets.map((t) => t.to));
-      const captureSet = new Set(
-        snap.legalTargets.filter((t) => t.isCapture).map((t) => t.to)
+      .filter(
+        (p): p is { square: string; color: ChessColor; hitY: number } =>
+          Boolean(p.square && p.color)
       );
 
-      const legalCapturedPiece = hitPieces.find((p) => captureSet.has(p.square));
-      if (legalCapturedPiece) return legalCapturedPiece.square;
-
-      if (floorSq && legalSet.has(floorSq)) return floorSq;
-
-      const allowedColor = snap.playerColor ?? snap.turn;
-      const friendlyPiece = hitPieces.find((p) => p.color === allowedColor);
-      if (friendlyPiece) return friendlyPiece.square;
-
-      return floorSq ?? closestPiece?.square ?? null;
-    }
-
-    if (closestPiece) {
-      const allowedColor = snap.playerColor ?? snap.turn;
-      const friendlyPiece = hitPieces.find((p) => p.color === allowedColor);
-      if (friendlyPiece) return friendlyPiece.square;
-      return closestPiece.square;
-    }
-
-    return floorSq;
+    return resolveSmartSquarePick({
+      floorSq,
+      floorPieceColor: floorSq ? boardSync.getPieceColorAt(floorSq) : null,
+      hitPieces,
+      selectedSquare: snap.selectedSquare,
+      legalTargets: snap.legalTargets,
+      allowedColor: snap.playerColor ?? snap.turn,
+    });
   };
 
   const onPointerDown = (e: PointerEvent) => {

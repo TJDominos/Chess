@@ -91,13 +91,13 @@ export function createPieceGeometryBag() {
 
   const hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
 
-  // Generous cylindrical hit volumes matched to each piece height for zero-miss 3D/2.5D clicks
-  const hitPawn = track(new THREE.CylinderGeometry(0.41, 0.43, 0.84, 12));
-  const hitRook = track(new THREE.CylinderGeometry(0.42, 0.44, 1.0, 12));
-  const hitKnight = track(new THREE.CylinderGeometry(0.42, 0.44, 1.12, 12));
-  const hitBishop = track(new THREE.CylinderGeometry(0.42, 0.44, 1.24, 12));
-  const hitQueen = track(new THREE.CylinderGeometry(0.43, 0.45, 1.38, 12));
-  const hitKing = track(new THREE.CylinderGeometry(0.43, 0.45, 1.62, 12));
+  // Tapered hit volumes matched to each piece silhouette so tall crowns do not occlude behind squares
+  const hitPawn = track(new THREE.CylinderGeometry(0.24, 0.34, 0.74, 12));
+  const hitRook = track(new THREE.CylinderGeometry(0.24, 0.36, 0.84, 12));
+  const hitKnight = track(new THREE.CylinderGeometry(0.22, 0.36, 0.92, 12));
+  const hitBishop = track(new THREE.CylinderGeometry(0.2, 0.36, 0.96, 12));
+  const hitQueen = track(new THREE.CylinderGeometry(0.2, 0.37, 1.06, 12));
+  const hitKing = track(new THREE.CylinderGeometry(0.2, 0.38, 1.16, 12));
 
   // Grounding contact shadow discs
   const pieceShadowSmall = track(new THREE.PlaneGeometry(0.84, 0.84));

@@ -1,4 +1,5 @@
 import {
+  buildGuardedActionToken,
   CHESS_SEAT_STATS_COLLECTION,
   ChessPlatformDataStore,
   createRandseedChessGameServer,
@@ -52,12 +53,19 @@ export default async function slowIoScenario({ assert }) {
   const join1 = server.onPlayerJoin('slow-alice', initRes.state, ['slow-alice', 'slow-bob']);
   assert.ok('slow-alice' in join1.playerViews);
 
+  const moveGuard = buildGuardedActionToken({ type: 'move', uci: 'e2e4' }, join1.state, 'slow-alice');
   const tickWhilePending = server.tick(
     {
       tick: 1,
       elapsedSeconds: 0.5,
       serverTimeMs: 1_760_020_000_000,
-      inputs: [{ playerId: 'slow-alice', actionId: 'm-e4', data: { type: 'move', uci: 'e2e4' } }],
+      inputs: [
+        {
+          playerId: 'slow-alice',
+          actionId: 'm-e4',
+          data: { type: 'move', action: 'move', uci: 'e2e4', actionGuard: moveGuard },
+        },
+      ],
     },
     join1.state,
     ['slow-alice', 'slow-bob']

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { buildMoveActionGuard } from '../../shared/actionGuard';
 import { toSeatStatsKey } from '../../shared/seatKey';
 import {
   ChessPlatformDataStore,
@@ -87,12 +88,25 @@ test('Suite 1: cold restart + repeated hydrate/rejoin/tick causes 0 drift and 0 
     players: [aliceId, bobId],
     options: { mode: 'pvp', sidePreference: 'white', skipCountdown: true, rated: true },
   });
+  const m1Guard = buildMoveActionGuard({
+    matchId: liveInit.state.matchId,
+    ply: liveInit.state.history.length,
+    fen: liveInit.state.fen,
+    turn: liveInit.state.turn,
+    seatPlayerId: aliceId,
+  });
   const afterMove = await liveServer.tick(
     {
       tick: 1,
       elapsedSeconds: 0.5,
       serverTimeMs: 1_750_000_200_000,
-      inputs: [{ playerId: aliceId, actionId: 'm1', data: { type: 'move', uci: 'e2e4' } }],
+      inputs: [
+        {
+          playerId: aliceId,
+          actionId: 'm1',
+          data: { type: 'move', action: 'move', uci: 'e2e4', actionGuard: m1Guard },
+        },
+      ],
     },
     liveInit.state,
     [aliceId, bobId]
@@ -167,12 +181,25 @@ test('Suite 2: cross-room isolation prevents stale overwrites and mid-match reco
     players: [aliceId, bobId],
     options: { mode: 'pvp', sidePreference: 'white', skipCountdown: true, rated: true },
   });
+  const moveAGuard = buildMoveActionGuard({
+    matchId: initA.state.matchId,
+    ply: initA.state.history.length,
+    fen: initA.state.fen,
+    turn: initA.state.turn,
+    seatPlayerId: aliceId,
+  });
   const moveA = await roomA.tick(
     {
       tick: 1,
       elapsedSeconds: 0.4,
       serverTimeMs: 1_750_001_000_000,
-      inputs: [{ playerId: aliceId, actionId: 'a-m1', data: { type: 'move', uci: 'e2e4' } }],
+      inputs: [
+        {
+          playerId: aliceId,
+          actionId: 'a-m1',
+          data: { type: 'move', action: 'move', uci: 'e2e4', actionGuard: moveAGuard },
+        },
+      ],
     },
     initA.state,
     [aliceId, bobId]

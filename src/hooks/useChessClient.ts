@@ -27,7 +27,7 @@ function createInitialClientState(): ChessBackendState {
     pendingActionId: null,
     roomTransitioning: false,
     shellStatus: {
-      sdkVersion: '0.17.0',
+      sdkVersion: '0.18.0',
       mode,
       embedded: false,
       runtimeConnected: false,

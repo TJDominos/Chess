@@ -182,8 +182,12 @@ export function appendRecordedMoveFrame(
 
 export function serializeActionForBridge(action: ChessActionPayload): JsonValue {
   const payload: Record<string, JsonValue> = { type: action.type };
+  if (action.type === 'move' || action.type === 'join_seat') {
+    payload.action = action.type;
+  }
   if (action.uci) payload.uci = action.uci;
   if (action.seat) payload.seat = action.seat;
+  if (action.actionGuard) payload.actionGuard = action.actionGuard;
   return payload;
 }
 

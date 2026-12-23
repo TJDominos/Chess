@@ -1,4 +1,5 @@
 import {
+  buildGuardedActionToken,
   CHESS_SEAT_STATS_COLLECTION,
   ChessPlatformDataStore,
   createRandseedChessGameServer,
@@ -93,12 +94,19 @@ export default async function multiRoomScenario(context) {
   });
 
   // Traveler plays 1. e4 in Room A then disconnects
+  const moveAGuard = buildGuardedActionToken({ type: 'move', uci: 'e2e4' }, initA.state, 'traveler');
   const moveA = roomA.tick(
     {
       tick: 1,
       elapsedSeconds: 1.0,
       serverTimeMs: 1_760_010_000_000,
-      inputs: [{ playerId: 'traveler', actionId: 'a-e4', data: { type: 'move', uci: 'e2e4' } }],
+      inputs: [
+        {
+          playerId: 'traveler',
+          actionId: 'a-e4',
+          data: { type: 'move', action: 'move', uci: 'e2e4', actionGuard: moveAGuard },
+        },
+      ],
     },
     initA.state,
     ['traveler', 'opponent-a']

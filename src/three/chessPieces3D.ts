@@ -139,7 +139,7 @@ export function createPieceGeometryCache(): PieceGeometryCache {
         // Clean, uncluttered smooth Pawn head for immediate contrast against all noble pieces
         addMesh(group, pawnHead, bodyMat, enableShadows, [0, 0.655, 0]);
         hitGeo = hitPawn;
-        hitCenterY = 0.42;
+        hitCenterY = 0.37;
         break;
       }
 
@@ -164,7 +164,7 @@ export function createPieceGeometryCache(): PieceGeometryCache {
           addMesh(group, rookMerlonCap, collarMat, enableShadows, [mx, 0.942, mz], -angle);
         }
         hitGeo = hitRook;
-        hitCenterY = 0.5;
+        hitCenterY = 0.42;
         break;
       }
 
@@ -216,7 +216,7 @@ export function createPieceGeometryCache(): PieceGeometryCache {
           addMesh(headGroup, knightEyeStud, creaseMat, false, [side * 0.146, 0.565, -0.155]);
         }
         hitGeo = hitKnight;
-        hitCenterY = 0.56;
+        hitCenterY = 0.46;
         break;
       }
 
@@ -238,7 +238,7 @@ export function createPieceGeometryCache(): PieceGeometryCache {
         addMesh(group, bishopLotusCap, collarMat, enableShadows, [0, 1.095, 0]);
         addMesh(group, bishopFinial, collarMat, enableShadows, [0, 1.18, 0]);
         hitGeo = hitBishop;
-        hitCenterY = 0.62;
+        hitCenterY = 0.48;
         break;
       }
 
@@ -271,7 +271,7 @@ export function createPieceGeometryCache(): PieceGeometryCache {
         addMesh(group, queenOrb, topCapMat, enableShadows, [0, 1.175, 0]);
         addMesh(group, queenOrbBand, collarMat, false, [0, 1.175, 0]);
         hitGeo = hitQueen;
-        hitCenterY = 0.69;
+        hitCenterY = 0.53;
         break;
       }
 
@@ -298,7 +298,7 @@ export function createPieceGeometryCache(): PieceGeometryCache {
         addMesh(group, kingCrownDiamond, collarMat, enableShadows, [0, 1.56, 0]);
         addMesh(group, kingDiamondBand, creaseMat, false, [0, 1.56, 0]);
         hitGeo = hitKing;
-        hitCenterY = 0.81;
+        hitCenterY = 0.58;
         break;
       }
     }

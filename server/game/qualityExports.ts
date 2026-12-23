@@ -30,6 +30,7 @@ export { LiveChessBackendClient } from '../../src/services/live/liveChessBackend
 export {
   buildGuardedActionToken,
   canRetryStaleTickAction,
+  RandseedRoomSessionAdapter,
 } from '../../src/services/live/randseedRoomAdapter.ts';
 export {
   inspectRandseedPlatform,

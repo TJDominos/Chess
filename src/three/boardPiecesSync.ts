@@ -23,6 +23,7 @@ export interface BoardSyncController {
   syncOverlays: (force?: boolean) => void;
   syncBoardPieces: () => void;
   getActiveHitboxes: () => THREE.Mesh[];
+  getPieceColorAt: (square: string) => ChessColor | null;
   moveAnims: PieceMoveAnim[];
   captureAnims: PieceCaptureAnim[];
   dispose: () => void;
@@ -378,6 +379,7 @@ export function createBoardSyncHandlers(
     syncOverlays,
     syncBoardPieces,
     getActiveHitboxes: () => activeHitboxes,
+    getPieceColorAt: (square: string) => pieceMap.get(square)?.color ?? null,
     moveAnims,
     captureAnims,
     dispose: () => {

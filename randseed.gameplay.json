@@ -1,0 +1,7 @@
+{
+  "gameplayMode": "state-based",
+  "actions": [
+    "move",
+    "join_seat"
+  ]
+}

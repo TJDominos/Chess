@@ -2,6 +2,7 @@ import {
   RoomClient,
   RoomClientError,
   classifyAgentPlayerViewUpdate,
+  createGameplayAction,
   getRandseedGameId,
   readAgentPlayerView,
   readRoomSnapshotState,
@@ -16,6 +17,7 @@ import {
   type RoomSnapshot,
   type RoomWarmReceipt,
 } from '@randseed/game-sdk';
+import gameplayProfile from '../../../randseed.gameplay.json' with { type: 'json' };
 import { isValidActionGuard } from '../../shared/actionGuard';
 import type { ChessActionPayload } from '../../shared/types';
 import { refreshRandseedRoomSession } from './randseedSdkRuntime';
@@ -45,6 +47,7 @@ export interface RandseedRoomAdapterCallbacks {
   onStatusChange?: (status: RoomConnectionStatus) => void;
   onValidatedState?: (state: AuthoritativeWireState, snapshot: RoomSnapshot) => void;
   onPendingChange?: (pendingActionId: string | null) => void;
+  onActionReconciled?: (receipt: RoomActionReceipt) => void;
   onPlayersChanged?: (players: RoomPlayer[]) => void;
   onError?: (error: RoomClientError) => void;
   onJoinDiagnosticError?: (error: RoomJoinDiagnosticError) => void;
@@ -68,18 +71,13 @@ export type RandseedRoomClientFactory = (
 ) => RandseedRoomClientLike;
 
 /**
- * Single-snapshot wrapper over `@randseed/game-sdk@0.17.0` `RoomClient`:
+ * Single-snapshot wrapper over `@randseed/game-sdk@0.18.0` `RoomClient`:
  * - Configures numeric `observationProtocol: 2` for verified Observation v2 Play Workers.
- * - UI & submissions share the exact same `RoomSnapshot`; never caches/overwrites `expectedTick`
- *   and never polls raw `/api/room/:roomId/state` to mutate actionable state.
- * - Attaches 1-128 byte ASCII `[A-Za-z0-9._:-]` `data.actionGuard` ONLY to guarded actions
- *   (`move`, `join_seat`).
- * - Confirms strictly on authoritative `RoomActionReceipt` (`applied` | `rejected` | `unresolved`),
- *   never on HTTP `202` queued status.
- * - Retries at most ONCE ONLY on explicit `409 stale_tick` (un-queued) after SDK snapshot
- *   reconciliation confirms same room/match/player, strictly newer tick, active match, and
- *   identical guard token; uses a new actionId. Never auto-resends on ordinary 409, timeout,
- *   network failure, or `unresolved` receipt.
+ * - Uses `createGameplayAction(randseed.gameplay.json, ...)` for state-based guarded inputs
+ *   (`move`, `join_seat`), leaving unrelated actions on their existing wire paths.
+ * - Confirms completion strictly on a matching `applied` `RoomActionReceipt` (never HTTP `202`),
+ *   clears pending on rejection or timeout, retains unresolved action IDs for delayed snapshot
+ *   receipt reconciliation, and never blindly replays unresolved writes.
  */
 export class RandseedRoomSessionAdapter {
   private roomClient: RandseedRoomClientLike | null = null;
@@ -87,6 +85,8 @@ export class RandseedRoomSessionAdapter {
   private latestSnapshot: RoomSnapshot | null = null;
   private latestState: AuthoritativeWireState | null = null;
   private pendingActionId: string | null = null;
+  private unresolvedActionIds = new Set<string>();
+  private reconciledReceipts = new Map<string, RoomActionReceipt>();
   private terminalMode: 'none' | 'closed' | 'error' | 'disconnected' = 'none';
   private awaitingFreshSnapshot = true;
   private callbacks: RandseedRoomAdapterCallbacks;
@@ -201,6 +201,14 @@ export class RandseedRoomSessionAdapter {
     return this.roomClient?.getErrorDiagnosticSummary();
   }
 
+  getUnresolvedActionIds(): string[] {
+    return Array.from(this.unresolvedActionIds);
+  }
+
+  getReconciledReceipt(actionId: string): RoomActionReceipt | undefined {
+    return this.reconciledReceipts.get(actionId);
+  }
+
   async warm(): Promise<RoomWarmReceipt | null> {
     if (!this.roomClient) return null;
     return this.roomClient.warm();
@@ -256,8 +264,9 @@ export class RandseedRoomSessionAdapter {
 
     const firstActionId = actionId ?? action.actionId ?? createScopedActionId();
     const firstPayload = this.serializePayload(action, initialGuard);
+    let activeActionId = firstActionId;
 
-    this.setPendingAction(firstActionId);
+    this.setPendingAction(activeActionId);
     try {
       const receipt = await this.roomClient.sendAction(firstPayload, firstActionId);
       return this.verifyActionReceipt(receipt, firstActionId);
@@ -279,17 +288,38 @@ export class RandseedRoomSessionAdapter {
 
       if (reconciledGuard) {
         const retryActionId = createScopedActionId();
+        activeActionId = retryActionId;
         this.setPendingAction(retryActionId);
-        const retryReceipt = await this.roomClient.sendAction(
-          this.serializePayload(action, reconciledGuard),
-          retryActionId
-        );
-        return this.verifyActionReceipt(retryReceipt, retryActionId);
+        try {
+          const retryReceipt = await this.roomClient.sendAction(
+            this.serializePayload(action, reconciledGuard),
+            retryActionId
+          );
+          return this.verifyActionReceipt(retryReceipt, retryActionId);
+        } catch (retryError) {
+          this.retainIfUnresolvedError(retryActionId, retryError);
+          throw retryError;
+        }
       }
 
+      this.retainIfUnresolvedError(firstActionId, error);
       throw error;
     } finally {
-      this.setPendingAction(null);
+      if (this.pendingActionId === activeActionId) {
+        this.setPendingAction(null);
+      }
+    }
+  }
+
+  private retainIfUnresolvedError(actionId: string, error: unknown): void {
+    const isDefiniteRejection =
+      error instanceof RoomClientError &&
+      typeof error.status === 'number' &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      error.status !== 408;
+    if (!isDefiniteRejection) {
+      this.unresolvedActionIds.add(actionId);
     }
   }
 
@@ -298,11 +328,17 @@ export class RandseedRoomSessionAdapter {
     expectedActionId: string
   ): RoomActionReceipt {
     if (receipt.actionId && receipt.actionId !== expectedActionId) {
+      this.unresolvedActionIds.add(expectedActionId);
       return {
         ...receipt,
         status: 'unresolved',
         code: 'ACTION_RECEIPT_MISMATCH',
       };
+    }
+    if (receipt.status === 'unresolved') {
+      this.unresolvedActionIds.add(expectedActionId);
+    } else {
+      this.unresolvedActionIds.delete(expectedActionId);
     }
     return receipt;
   }
@@ -336,6 +372,8 @@ export class RandseedRoomSessionAdapter {
     this.previousAgentView = null;
     this.latestSnapshot = null;
     this.latestState = null;
+    this.unresolvedActionIds.clear();
+    this.reconciledReceipts.clear();
     this.setPendingAction(null);
     this.roomClient?.disconnect();
   }
@@ -351,8 +389,23 @@ export class RandseedRoomSessionAdapter {
     if (action.uci) payload.uci = action.uci;
     if (action.seat) payload.seat = action.seat;
     if (action.sortBy) payload.sortBy = action.sortBy;
-    if (actionGuard) payload.actionGuard = actionGuard;
+    if (GUARDED_HUMAN_ACTIONS.has(action.type)) {
+      return createGameplayAction(gameplayProfile, action.type, payload, actionGuard);
+    }
     return payload;
+  }
+
+  private reconcileSnapshotReceipts(snapshot: RoomSnapshot): void {
+    const receipts = snapshot.actionReceipts;
+    if (!Array.isArray(receipts) || receipts.length === 0) return;
+    for (const receipt of receipts) {
+      if (!receipt || typeof receipt.actionId !== 'string') continue;
+      if (this.unresolvedActionIds.has(receipt.actionId)) {
+        this.unresolvedActionIds.delete(receipt.actionId);
+        this.reconciledReceipts.set(receipt.actionId, receipt);
+        this.callbacks.onActionReconciled?.(receipt);
+      }
+    }
   }
 
   private handleSnapshot(snapshot: RoomSnapshot): void {
@@ -369,18 +422,14 @@ export class RandseedRoomSessionAdapter {
       if (validatedState.status !== 'active') {
         this.latestSnapshot = snapshot;
         this.latestState = validatedState;
+        this.reconcileSnapshotReceipts(snapshot);
         this.callbacks.onValidatedState?.(validatedState, snapshot);
       }
       return;
     }
     if (this.latestSnapshot && this.latestSnapshot.matchId !== snapshot.matchId) {
-      this.setPendingAction(null);
-    }
-    if (
-      this.pendingActionId &&
-      Array.isArray(snapshot.actionReceipts) &&
-      snapshot.actionReceipts.some((r) => r.actionId === this.pendingActionId)
-    ) {
+      this.unresolvedActionIds.clear();
+      this.reconciledReceipts.clear();
       this.setPendingAction(null);
     }
     this.latestSnapshot = snapshot;
@@ -392,6 +441,7 @@ export class RandseedRoomSessionAdapter {
     ) {
       this.awaitingFreshSnapshot = false;
     }
+    this.reconcileSnapshotReceipts(snapshot);
     this.callbacks.onValidatedState?.(validatedState, snapshot);
 
     if (snapshot.agentPlayer || snapshot.agentPlayerViewStatus === 'ready') {

@@ -48,6 +48,16 @@ function getSeatOwnerFromWireState(
   return typeof pid === 'string' ? pid : '';
 }
 
+function readIssuedGuardFromWireState(
+  state: AuthoritativeWireState,
+  key: 'move' | 'join_seat' | 'join_seat_w' | 'join_seat_b'
+): string | undefined {
+  const guards = state.actionGuards;
+  if (!guards || typeof guards !== 'object' || Array.isArray(guards)) return undefined;
+  const val = (guards as Record<string, JsonValue>)[key];
+  return typeof val === 'string' && isValidActionGuard(val) ? val : undefined;
+}
+
 export function buildGuardedActionToken(
   action: ChessActionPayload,
   state: AuthoritativeWireState,
@@ -55,6 +65,8 @@ export function buildGuardedActionToken(
 ): string | undefined {
   const ply = Array.isArray(state.history) ? state.history.length : 0;
   if (action.type === 'move') {
+    const issued = readIssuedGuardFromWireState(state, 'move');
+    if (issued) return issued;
     return buildMoveActionGuard({
       matchId: state.matchId,
       ply,
@@ -64,6 +76,10 @@ export function buildGuardedActionToken(
     });
   }
   if (action.type === 'join_seat') {
+    const issuedKey =
+      action.seat === 'w' ? 'join_seat_w' : action.seat === 'b' ? 'join_seat_b' : 'join_seat';
+    const issued = readIssuedGuardFromWireState(state, issuedKey);
+    if (issued) return issued;
     return buildJoinSeatActionGuard({
       matchId: state.matchId,
       seat: action.seat,

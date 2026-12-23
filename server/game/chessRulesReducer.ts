@@ -1,9 +1,14 @@
 import { Chess } from 'chess.js';
-import { ChaCha20Rng, isValidSeedHex, mulberry32U32 } from '@randseed/server-sdk';
+import {
+  ChaCha20Rng,
+  isValidSeedHex,
+  matchesGameplayAction,
+  mulberry32U32,
+} from '@randseed/server-sdk';
+import gameplayProfile from '../../randseed.gameplay.json' with { type: 'json' };
 import {
   buildJoinSeatActionGuard,
   buildMoveActionGuard,
-  isValidActionGuard,
 } from '../../src/shared/actionGuard.ts';
 import {
   BOT_PROFILES,
@@ -26,6 +31,8 @@ import type { AuthoritativeChessState } from './types.ts';
 export interface ApplyActionOptions {
   serverTimeMs?: number;
   requireServerTimeMs?: boolean;
+  /** Defaults to true: guarded human actions (`move`, `join_seat`) must supply a valid `actionGuard`. Set false only for internal server-driven bot moves. */
+  requireActionGuard?: boolean;
 }
 
 /**
@@ -103,15 +110,17 @@ export function applyChessPlayerAction(
     return { accepted: false, reason: 'INVALID_ACTION' };
   }
 
+  const actionType = action.type ?? action.action;
+  if (!actionType) {
+    return { accepted: false, reason: 'INVALID_ACTION' };
+  }
+
   // Guarded human seat-claim action (runs before seated-player check so joining players can claim a seat)
-  if (action.type === 'join_seat') {
+  if (actionType === 'join_seat') {
     if (action.seat !== undefined && action.seat !== 'w' && action.seat !== 'b') {
       return { accepted: false, reason: 'ACTION_PRECONDITION_FAILED' };
     }
-    if (action.actionGuard !== undefined) {
-      if (!isValidActionGuard(action.actionGuard)) {
-        return { accepted: false, reason: 'ACTION_PRECONDITION_FAILED' };
-      }
+    if (options?.requireActionGuard !== false || action.actionGuard !== undefined) {
       const expectedGuard = buildJoinSeatActionGuard({
         matchId: state.matchId,
         seat: action.seat,
@@ -119,9 +128,11 @@ export function applyChessPlayerAction(
         whitePlayerId: state.seats.w.playerId,
         blackPlayerId: state.seats.b.playerId,
       });
-      if (action.actionGuard !== expectedGuard) {
+      if (!matchesGameplayAction(gameplayProfile, 'join_seat', action, expectedGuard)) {
         return { accepted: false, reason: 'ACTION_PRECONDITION_FAILED' };
       }
+    } else if (action.action !== undefined && action.action !== 'join_seat') {
+      return { accepted: false, reason: 'ACTION_PRECONDITION_FAILED' };
     }
     if (state.status !== 'active') {
       return { accepted: false, reason: 'ACTION_PRECONDITION_FAILED' };
@@ -165,7 +176,7 @@ export function applyChessPlayerAction(
 
   if (!playerColor) return { accepted: false, reason: 'NOT_A_SEATED_PLAYER' };
 
-  if (action.type === 'rematch') {
+  if (actionType === 'rematch') {
     if (state.status === 'active') return { accepted: false, reason: 'MATCH_STILL_ACTIVE' };
     if (!state.rematchVotes.includes(playerId)) state.rematchVotes.push(playerId);
     return { accepted: true };
@@ -173,14 +184,14 @@ export function applyChessPlayerAction(
 
   if (state.status !== 'active') return { accepted: false, reason: 'MATCH_ALREADY_ENDED' };
 
-  if (action.type === 'resign') {
+  if (actionType === 'resign') {
     state.status = 'resigned';
     state.winner = playerColor === 'w' ? 'b' : 'w';
     state.drawOfferBy = null;
     return { accepted: true };
   }
 
-  if (action.type === 'offer_draw') {
+  if (actionType === 'offer_draw') {
     if (state.drawOfferBy === playerColor) {
       return { accepted: false, reason: 'DRAW_ALREADY_OFFERED' };
     }
@@ -199,7 +210,7 @@ export function applyChessPlayerAction(
     return { accepted: true };
   }
 
-  if (action.type === 'accept_draw') {
+  if (actionType === 'accept_draw') {
     if (!state.drawOfferBy || state.drawOfferBy === playerColor) {
       return { accepted: false, reason: 'NO_INCOMING_DRAW_OFFER' };
     }
@@ -209,7 +220,7 @@ export function applyChessPlayerAction(
     return { accepted: true };
   }
 
-  if (action.type === 'decline_draw') {
+  if (actionType === 'decline_draw') {
     if (!state.drawOfferBy || state.drawOfferBy === playerColor) {
       return { accepted: false, reason: 'NO_INCOMING_DRAW_OFFER' };
     }
@@ -217,11 +228,8 @@ export function applyChessPlayerAction(
     return { accepted: true };
   }
 
-  if (action.type === 'move') {
-    if (action.actionGuard !== undefined) {
-      if (!isValidActionGuard(action.actionGuard)) {
-        return { accepted: false, reason: 'ACTION_PRECONDITION_FAILED' };
-      }
+  if (actionType === 'move') {
+    if (options?.requireActionGuard !== false || action.actionGuard !== undefined) {
       const expectedGuard = buildMoveActionGuard({
         matchId: state.matchId,
         ply: state.history.length,
@@ -230,13 +238,15 @@ export function applyChessPlayerAction(
         seatPlayerId: playerId,
       });
       if (
-        action.actionGuard !== expectedGuard ||
+        !matchesGameplayAction(gameplayProfile, 'move', action, expectedGuard) ||
         state.seats[playerColor].playerId !== playerId ||
         state.status !== 'active' ||
         state.countdownRemainingSec > 0
       ) {
         return { accepted: false, reason: 'ACTION_PRECONDITION_FAILED' };
       }
+    } else if (action.action !== undefined && action.action !== 'move') {
+      return { accepted: false, reason: 'ACTION_PRECONDITION_FAILED' };
     }
     if (state.countdownRemainingSec > 0) return { accepted: false, reason: 'MATCH_STARTING' };
     if (state.turn !== playerColor) return { accepted: false, reason: 'NOT_YOUR_TURN' };

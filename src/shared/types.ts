@@ -270,6 +270,8 @@ export interface ChessActionPayload {
     | 'decline_draw'
     | 'rematch'
     | 'request_leaderboard';
+  /** Guard v2 Play Worker matcher field mirroring `type` on guarded human actions. */
+  action?: ChessActionPayload['type'];
   uci?: string;
   seat?: ChessColor;
   sortBy?: 'elo' | 'seasonScore';

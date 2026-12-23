@@ -116,7 +116,7 @@ export function getLockedCameraPosition(
   const dirZ = orientation === 'w' ? 1 : -1;
   const viewDir = isMobile25D
     ? new THREE.Vector3(0, 0.946, dirZ * 0.324).normalize()
-    : new THREE.Vector3(0, 0.788, dirZ * 0.616).normalize();
+    : new THREE.Vector3(0, 0.852, dirZ * 0.524).normalize();
 
   const fwd = viewDir.clone().negate();
   const worldUp = new THREE.Vector3(0, 1, 0);

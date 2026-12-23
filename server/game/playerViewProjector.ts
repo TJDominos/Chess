@@ -1,4 +1,8 @@
 import type { JsonValue } from '@randseed/server-sdk';
+import {
+  buildJoinSeatActionGuard,
+  buildMoveActionGuard,
+} from '../../src/shared/actionGuard.ts';
 import { INITIAL_FEN } from '../../src/shared/chessEngine.ts';
 import { TIME_CONTROLS, type ChessColor } from '../../src/shared/types.ts';
 import type { AuthoritativeChessState } from './types.ts';
@@ -62,19 +66,75 @@ export function projectStateForPlayer(
     drawOfferBy !== viewerSeatColor;
 
   const viewRev = typeof state.viewRev === 'number' && Number.isFinite(state.viewRev) ? state.viewRev : 0;
+  const matchId = typeof state.matchId === 'string' ? state.matchId : '';
+  const fen = typeof state.fen === 'string' ? state.fen : INITIAL_FEN;
+  const turn: ChessColor = state.turn === 'b' ? 'b' : 'w';
+  const status = typeof state.status === 'string' ? state.status : 'active';
+  const history = Array.isArray(state.history) ? state.history : [];
+  const countdownRemainingSec =
+    typeof state.countdownRemainingSec === 'number' ? state.countdownRemainingSec : 0;
+  const whitePlayerId = whiteSeat?.playerId ?? '';
+  const blackPlayerId = blackSeat?.playerId ?? '';
+
+  const canActMove =
+    status === 'active' &&
+    countdownRemainingSec <= 0 &&
+    viewerSeatColor !== null &&
+    turn === viewerSeatColor;
+  const canJoinWhite = status === 'active' && Boolean(whiteSeat && whiteSeat.kind !== 'human');
+  const canJoinBlack = status === 'active' && Boolean(blackSeat && blackSeat.kind !== 'human');
+
+  const actionGuards: Record<string, JsonValue> = {
+    move: canActMove
+      ? buildMoveActionGuard({
+          matchId,
+          ply: history.length,
+          fen,
+          turn,
+          seatPlayerId: playerId,
+        })
+      : null,
+    join_seat:
+      canJoinWhite || canJoinBlack
+        ? buildJoinSeatActionGuard({
+            matchId,
+            ply: history.length,
+            whitePlayerId,
+            blackPlayerId,
+          })
+        : null,
+    join_seat_w: canJoinWhite
+      ? buildJoinSeatActionGuard({
+          matchId,
+          seat: 'w',
+          ply: history.length,
+          whitePlayerId,
+          blackPlayerId,
+        })
+      : null,
+    join_seat_b: canJoinBlack
+      ? buildJoinSeatActionGuard({
+          matchId,
+          seat: 'b',
+          ply: history.length,
+          whitePlayerId,
+          blackPlayerId,
+        })
+      : null,
+  };
 
   return {
     version: typeof state.version === 'number' ? state.version : 1,
     viewRev,
-    matchId: typeof state.matchId === 'string' ? state.matchId : '',
+    matchId,
     mode: state.mode === 'pvp' ? 'pvp' : 'bot',
     rated: state.rated !== false,
     botLevel: state.botLevel ?? null,
     timeControlId,
     initialFen: typeof state.initialFen === 'string' ? state.initialFen : INITIAL_FEN,
-    fen: typeof state.fen === 'string' ? state.fen : INITIAL_FEN,
-    turn: state.turn === 'b' ? 'b' : 'w',
-    status: typeof state.status === 'string' ? state.status : 'active',
+    fen,
+    turn,
+    status,
     winner: state.winner === 'w' || state.winner === 'b' ? state.winner : null,
     seats: {
       w: (whiteSeat ?? null) as unknown as JsonValue,
@@ -85,6 +145,7 @@ export function projectStateForPlayer(
     viewerPlayerId: playerId,
     viewerSeatColor,
     drawOfferedToViewer,
+    actionGuards,
     leaderboard: (Array.isArray(state.leaderboard) ? state.leaderboard : []) as unknown as JsonValue,
     leaderboardSortBy: state.leaderboardSortBy === 'seasonScore' ? 'seasonScore' : 'elo',
     ratingSettlement: (Array.isArray(state.ratingSettlement)
@@ -100,11 +161,10 @@ export function projectStateForPlayer(
       turnDeadlineServerMs:
         typeof clocks.turnDeadlineServerMs === 'number' ? clocks.turnDeadlineServerMs : null,
     },
-    history: (Array.isArray(state.history) ? state.history : []) as unknown as JsonValue,
+    history: history as unknown as JsonValue,
     drawOfferBy,
     rematchVotes: Array.isArray(state.rematchVotes) ? state.rematchVotes : [],
-    countdownRemainingSec:
-      typeof state.countdownRemainingSec === 'number' ? state.countdownRemainingSec : 0,
+    countdownRemainingSec,
     resultEmitted: Boolean(state.resultEmitted),
     persistence: safePersistence,
   };

@@ -86,10 +86,10 @@ function makeSnapshot(wire: AuthoritativeWireState, tick = 10, players?: RoomPla
   };
 }
 
-test('inspectRandseedPlatform reports exact installed 0.17.0 version and fails closed without host metadata', () => {
+test('inspectRandseedPlatform reports exact installed 0.18.0 version and fails closed without host metadata', () => {
   const status = inspectRandseedPlatform();
-  assert.equal(status.sdkVersion, '0.17.0');
-  assert.equal(RANDSEED_GAME_SDK_VERSION, '0.17.0');
+  assert.equal(status.sdkVersion, '0.18.0');
+  assert.equal(RANDSEED_GAME_SDK_VERSION, '0.18.0');
   assert.equal(status.gameId, null);
   assert.equal(status.bridgeActive, false);
   assert.equal(status.runtimeConnected, false);
@@ -305,20 +305,12 @@ test('buildChessObservation stays compact well under 16,000 UTF-8 bytes and hide
   assert.equal((obs.privateState as Record<string, unknown>).isMyTurn, true);
 });
 
-test('server manifest validates against upgraded @randseed/server-sdk and keeps Guard v2 disabled until Play Worker is verified', () => {
+test('server manifest validates Guard v2 (guardedHumanActionsVersion: 2) and serverTimeMs against @randseed/server-sdk', () => {
   const manifest = randseedChessGameServer.manifest();
   assert.doesNotThrow(() => validateGameManifest(manifest));
+  assert.equal(manifest.guardedHumanActionsVersion, 2);
   assert.deepEqual(manifest.guardedHumanActions, ['move', 'join_seat']);
-  assert.equal(
-    'guardedHumanActionsVersion' in manifest,
-    false,
-    'Must keep guardedHumanActionsVersion: 2 disabled until deployed Play Worker is verified compatible'
-  );
 
-  // Verify installed Server SDK itself now supports Guard v2 manifest validation & serverTimeMs delivery
-  assert.doesNotThrow(() =>
-    validateGameManifest({ ...manifest, guardedHumanActionsVersion: 2 })
-  );
   const normalized = normalizeTickContext({
     tick: 5,
     inputs: [],

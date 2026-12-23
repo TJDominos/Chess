@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { RoomClientError } from '@randseed/game-sdk';
 import { createGameServer } from '@randseed/server-sdk';
+import { buildMoveActionGuard } from '../../shared/actionGuard';
 import { INITIAL_FEN } from '../../shared/chessEngine';
 import {
   calculatePlayerSettlement,
@@ -163,11 +164,44 @@ test('Suite 4c: serverTimeMs timeout settles BEFORE action validation with atomi
     ['w-player', 'b-player']
   );
 
+  const missingGuardTick = await server.tick(
+    {
+      tick: 2,
+      elapsedSeconds: 0.3,
+      serverTimeMs: t0 + 100,
+      inputs: [
+        { playerId: 'w-player', actionId: 'a-no-guard', data: { type: 'move', uci: 'e2e4' } },
+        { playerId: 'guest-p', actionId: 'a-join-no-guard', data: { type: 'join_seat', seat: 'b' } },
+      ],
+    },
+    anchorTick.state,
+    ['w-player', 'b-player']
+  );
+  assert.equal(missingGuardTick.actionResults?.[0]?.status, 'rejected');
+  assert.equal(missingGuardTick.actionResults?.[0]?.code, 'ACTION_PRECONDITION_FAILED');
+  assert.equal(missingGuardTick.actionResults?.[1]?.status, 'rejected');
+  assert.equal(missingGuardTick.actionResults?.[1]?.code, 'ACTION_PRECONDITION_FAILED');
+  assert.equal(missingGuardTick.state.fen, INITIAL_FEN, 'Missing actionGuard must cause zero mutation');
+
+  const validGuard = buildMoveActionGuard({
+    matchId: anchorTick.state.matchId,
+    ply: anchorTick.state.history.length,
+    fen: anchorTick.state.fen,
+    turn: anchorTick.state.turn,
+    seatPlayerId: 'w-player',
+  });
+
   const missingClockTick = await server.tick(
     {
       tick: 2,
       elapsedSeconds: 0.4,
-      inputs: [{ playerId: 'w-player', actionId: 'a-no-clk', data: { type: 'move', uci: 'e2e4' } }],
+      inputs: [
+        {
+          playerId: 'w-player',
+          actionId: 'a-no-clk',
+          data: { type: 'move', action: 'move', uci: 'e2e4', actionGuard: validGuard },
+        },
+      ],
     },
     anchorTick.state,
     ['w-player', 'b-player']
@@ -181,7 +215,13 @@ test('Suite 4c: serverTimeMs timeout settles BEFORE action validation with atomi
       tick: 3,
       elapsedSeconds: 61.0,
       serverTimeMs: t0 + 61_000,
-      inputs: [{ playerId: 'w-player', actionId: 'a-late-move', data: { type: 'move', uci: 'e2e4' } }],
+      inputs: [
+        {
+          playerId: 'w-player',
+          actionId: 'a-late-move',
+          data: { type: 'move', action: 'move', uci: 'e2e4', actionGuard: validGuard },
+        },
+      ],
     },
     anchorTick.state,
     ['w-player', 'b-player']
@@ -353,10 +393,10 @@ test('Suite 6: package.json / package-lock.json SDK parity and built artifacts c
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
 
-  assert.equal(pkg.dependencies['@randseed/game-sdk'], '0.17.0');
-  assert.equal(lock.packages['node_modules/@randseed/game-sdk']?.version, '0.17.0');
+  assert.equal(pkg.dependencies['@randseed/game-sdk'], '0.18.0');
+  assert.equal(lock.packages['node_modules/@randseed/game-sdk']?.version, '0.18.0');
 
-  const expectedServerCommit = '3e9da6aaa7edc9d632358b07213edbb32b8b9d47';
+  const expectedServerCommit = 'f1d8c8c80166d2416580834d2f7575bcbc2a3404';
   const pkgServerSpec = String(pkg.dependencies['@randseed/server-sdk'] ?? '');
   const lockServerResolved = String(
     lock.packages['node_modules/@randseed/server-sdk']?.resolved ?? ''

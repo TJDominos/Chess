@@ -100,12 +100,12 @@ export default async function versionBuildScenario({ assert }) {
   const root = process.cwd();
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
-  assert.equal(RANDSEED_GAME_SDK_VERSION, '0.17.0');
-  assert.equal(inspectRandseedPlatform().sdkVersion, '0.17.0');
-  assert.equal(pkg.dependencies['@randseed/game-sdk'], '0.17.0');
-  assert.equal(lock.packages['node_modules/@randseed/game-sdk']?.version, '0.17.0');
+  assert.equal(RANDSEED_GAME_SDK_VERSION, '0.18.0');
+  assert.equal(inspectRandseedPlatform().sdkVersion, '0.18.0');
+  assert.equal(pkg.dependencies['@randseed/game-sdk'], '0.18.0');
+  assert.equal(lock.packages['node_modules/@randseed/game-sdk']?.version, '0.18.0');
 
-  const expectedSha = '3e9da6aaa7edc9d632358b07213edbb32b8b9d47';
+  const expectedSha = 'f1d8c8c80166d2416580834d2f7575bcbc2a3404';
   assert.ok(String(pkg.dependencies['@randseed/server-sdk']).includes(expectedSha));
   assert.ok(
     String(lock.packages['node_modules/@randseed/server-sdk']?.resolved ?? '').includes(expectedSha)

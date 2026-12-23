@@ -1,3 +1,5 @@
+import { gameplayManifest } from '@randseed/server-sdk';
+import gameplayProfile from '../../randseed.gameplay.json' with { type: 'json' };
 import type { ChessColor } from '../../src/shared/types.ts';
 import type {
   AuthoritativeChessState,
@@ -16,7 +18,7 @@ export function buildChessGameManifest(): RandseedGameManifest {
     playerViewMode: 'private',
     playerViewSchemaVersion: 1,
     activeRosterVersion: 1,
-    guardedHumanActions: ['move', 'join_seat'],
+    ...gameplayManifest(gameplayProfile),
     optionsSchema: {
       type: 'object',
       properties: {

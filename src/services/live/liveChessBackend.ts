@@ -66,7 +66,7 @@ import {
 /**
  * Production Live Real-Time Backend Client (`VITE_BACKEND_MODE=live`).
  *
- * Strictly compliant with `@randseed/game-sdk@0.17.0` + `@randseed/server-sdk`:
+ * Strictly compliant with `@randseed/game-sdk@0.18.0` + `@randseed/server-sdk`:
  * - Generational `RoomEpochGate` drops stale callbacks/responses after room switches.
  * - Input Gate stays locked during join/reconnect/pause until fresh authoritative snapshot lands;
  *   terminal states (`closed`/`error`) are never reopened by late snapshots.
