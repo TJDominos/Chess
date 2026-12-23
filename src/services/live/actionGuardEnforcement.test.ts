@@ -152,6 +152,8 @@ test('client adapter and bridge emit data.action + data.actionGuard and avoid pe
 
   await adapter.sendAction({ type: 'join_seat', seat: 'b' }, 'act-join-1');
   await adapter.sendAction({ type: 'resign' }, 'act-resign-1');
+  await adapter.sendAction({ type: 'offer_draw' }, 'act-offer-draw-1');
+  await adapter.sendAction({ type: 'request_leaderboard', sortBy: 'elo' }, 'act-lb-1');
 
   const movePayload = sentPayloads[0] as Record<string, unknown>;
   assert.equal(movePayload.type, 'move');
@@ -167,8 +169,18 @@ test('client adapter and bridge emit data.action + data.actionGuard and avoid pe
 
   const resignPayload = sentPayloads[2] as Record<string, unknown>;
   assert.equal(resignPayload.type, 'resign');
-  assert.equal('action' in resignPayload, false);
-  assert.equal('actionGuard' in resignPayload, false);
+  assert.equal(resignPayload.action, 'resign');
+  assert.ok(isValidActionGuard(resignPayload.actionGuard as string));
+
+  const offerDrawPayload = sentPayloads[3] as Record<string, unknown>;
+  assert.equal(offerDrawPayload.type, 'offer_draw');
+  assert.equal(offerDrawPayload.action, 'offer_draw');
+  assert.ok(isValidActionGuard(offerDrawPayload.actionGuard as string));
+
+  const lbPayload = sentPayloads[4] as Record<string, unknown>;
+  assert.equal(lbPayload.type, 'request_leaderboard');
+  assert.equal('action' in lbPayload, false);
+  assert.equal('actionGuard' in lbPayload, false);
 
   const bridgedMove = serializeActionForBridge({ type: 'move', uci: 'e2e4' }) as Record<string, unknown>;
   assert.equal(bridgedMove.type, 'move');
@@ -176,6 +188,9 @@ test('client adapter and bridge emit data.action + data.actionGuard and avoid pe
   const bridgedJoin = serializeActionForBridge({ type: 'join_seat', seat: 'b' }) as Record<string, unknown>;
   assert.equal(bridgedJoin.type, 'join_seat');
   assert.equal(bridgedJoin.action, 'join_seat');
+  const bridgedResign = serializeActionForBridge({ type: 'resign' }) as Record<string, unknown>;
+  assert.equal(bridgedResign.type, 'resign');
+  assert.equal(bridgedResign.action, 'resign');
 });
 
 test('PvP lifecycle: legal move across tick advances, opponent reply, missing data.action/expired rejection, and duplicate handling', async () => {

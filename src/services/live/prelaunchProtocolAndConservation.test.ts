@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { RoomClientError } from '@randseed/game-sdk';
 import { createGameServer } from '@randseed/server-sdk';
-import { buildMoveActionGuard } from '../../shared/actionGuard';
+import { buildMatchControlActionGuard, buildMoveActionGuard } from '../../shared/actionGuard';
 import { INITIAL_FEN } from '../../shared/chessEngine';
 import {
   calculatePlayerSettlement,
@@ -237,12 +237,26 @@ test('Suite 4c: serverTimeMs timeout settles BEFORE action validation with atomi
     players: ['human-1'],
     options: { mode: 'bot', botLevel: 'novice', sidePreference: 'white', skipCountdown: true },
   });
+  const drawGuard = buildMatchControlActionGuard({
+    matchId: botInit.state.matchId,
+    action: 'offer_draw',
+    ply: botInit.state.history.length,
+    status: botInit.state.status,
+    drawOfferBy: botInit.state.drawOfferBy,
+    seatPlayerId: 'human-1',
+  });
   const drawTick = await server.tick(
     {
       tick: 1,
       elapsedSeconds: 0.2,
       serverTimeMs: t0,
-      inputs: [{ playerId: 'human-1', actionId: 'a-draw', data: { type: 'offer_draw' } }],
+      inputs: [
+        {
+          playerId: 'human-1',
+          actionId: 'a-draw',
+          data: { type: 'offer_draw', action: 'offer_draw', actionGuard: drawGuard },
+        },
+      ],
     },
     botInit.state,
     ['human-1']

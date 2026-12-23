@@ -180,10 +180,10 @@ test('canRetryStaleTickAction allows single retry only on explicit 409 stale_tic
   });
   assert.equal(guardMismatch, null);
 
-  // Rejects non-guarded actions like resign
+  // Rejects non-guarded actions like request_leaderboard
   const nonGuarded = canRetryStaleTickAction({
     error: staleTickErr,
-    action: { type: 'resign' },
+    action: { type: 'request_leaderboard', sortBy: 'elo' },
     initialGuard: guard,
     initialRoomId: 'room-1',
     initialMatchId: 'match-001',
@@ -309,7 +309,14 @@ test('server manifest validates Guard v2 (guardedHumanActionsVersion: 2) and ser
   const manifest = randseedChessGameServer.manifest();
   assert.doesNotThrow(() => validateGameManifest(manifest));
   assert.equal(manifest.guardedHumanActionsVersion, 2);
-  assert.deepEqual(manifest.guardedHumanActions, ['move', 'join_seat']);
+  assert.deepEqual(manifest.guardedHumanActions, [
+    'move',
+    'join_seat',
+    'resign',
+    'offer_draw',
+    'accept_draw',
+    'decline_draw',
+  ]);
 
   const normalized = normalizeTickContext({
     tick: 5,

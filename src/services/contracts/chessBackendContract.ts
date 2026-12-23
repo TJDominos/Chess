@@ -46,6 +46,8 @@ export interface OpenBotTableInput {
   allowSpectators?: boolean;
 }
 
+export type ArchiveHistoryStatus = 'idle' | 'loading' | 'ready' | 'error';
+
 export interface ChessBackendState {
   mode: BackendMode;
   playerId: string;
@@ -55,6 +57,8 @@ export interface ChessBackendState {
   lobby: LobbySnapshot;
   leaderboard: PlayerProfile[];
   history: MatchHistoryRecord[];
+  historyStatus: ArchiveHistoryStatus;
+  historyError: string | null;
   activeTable: RoomTableSnapshot | null;
   activeRole: 'player' | 'spectator';
   actionPending: boolean;
@@ -91,7 +95,7 @@ export interface IChessBackendClient {
   leaveTable(tableId: string): void;
   sendTableAction(tableId: string, action: ChessActionPayload): boolean;
   requestLeaderboard(sortBy: 'elo' | 'seasonScore'): void;
-  requestHistory(limit?: number): void;
+  requestHistory(limit?: number, offset?: number): void;
   loadMatchReplay?(matchId: string): Promise<MatchHistoryRecord | null>;
 }
 

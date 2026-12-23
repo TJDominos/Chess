@@ -103,6 +103,8 @@ export class MockChessBackendClient implements IChessBackendClient {
       },
       leaderboard: buildMockLeaderboard(profile),
       history: loadMockHistory(),
+      historyStatus: 'ready',
+      historyError: null,
       activeTable: null,
       activeRole: 'player',
       actionPending: false,
@@ -320,8 +322,8 @@ export class MockChessBackendClient implements IChessBackendClient {
     this.patchState({ leaderboard: list });
   }
 
-  requestHistory(_limit = 40): void {
-    this.patchState({ history: loadMockHistory() });
+  requestHistory(_limit = 40, _offset = 0): void {
+    this.patchState({ history: loadMockHistory(), historyStatus: 'ready', historyError: null });
   }
 
   private handleSimSnapshot(next: RoomTableSnapshot): void {

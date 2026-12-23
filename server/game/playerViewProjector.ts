@@ -1,6 +1,7 @@
 import type { JsonValue } from '@randseed/server-sdk';
 import {
   buildJoinSeatActionGuard,
+  buildMatchControlActionGuard,
   buildMoveActionGuard,
 } from '../../src/shared/actionGuard.ts';
 import { INITIAL_FEN } from '../../src/shared/chessEngine.ts';
@@ -83,6 +84,8 @@ export function projectStateForPlayer(
     turn === viewerSeatColor;
   const canJoinWhite = status === 'active' && Boolean(whiteSeat && whiteSeat.kind !== 'human');
   const canJoinBlack = status === 'active' && Boolean(blackSeat && blackSeat.kind !== 'human');
+  const canResign = status === 'active' && viewerSeatColor !== null;
+  const canOfferDraw = status === 'active' && viewerSeatColor !== null && drawOfferBy !== viewerSeatColor;
 
   const actionGuards: Record<string, JsonValue> = {
     move: canActMove
@@ -119,6 +122,46 @@ export function projectStateForPlayer(
           ply: history.length,
           whitePlayerId,
           blackPlayerId,
+        })
+      : null,
+    resign: canResign
+      ? buildMatchControlActionGuard({
+          matchId,
+          action: 'resign',
+          ply: history.length,
+          status,
+          drawOfferBy,
+          seatPlayerId: playerId,
+        })
+      : null,
+    offer_draw: canOfferDraw
+      ? buildMatchControlActionGuard({
+          matchId,
+          action: 'offer_draw',
+          ply: history.length,
+          status,
+          drawOfferBy,
+          seatPlayerId: playerId,
+        })
+      : null,
+    accept_draw: drawOfferedToViewer
+      ? buildMatchControlActionGuard({
+          matchId,
+          action: 'accept_draw',
+          ply: history.length,
+          status,
+          drawOfferBy,
+          seatPlayerId: playerId,
+        })
+      : null,
+    decline_draw: drawOfferedToViewer
+      ? buildMatchControlActionGuard({
+          matchId,
+          action: 'decline_draw',
+          ply: history.length,
+          status,
+          drawOfferBy,
+          seatPlayerId: playerId,
         })
       : null,
   };

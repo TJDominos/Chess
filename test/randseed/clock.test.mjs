@@ -6,6 +6,7 @@ import {
   RandseedRoomSessionAdapter,
 } from '../../build/quality-exports.mjs';
 import { createFakePlatformData } from './fakePlatformData.mjs';
+import { runControlActionsAndBotRosterHarness } from './clock-control-actions.mjs';
 
 function makeRoomSnapshot(matchId, tick, state, actionReceipts = []) {
   return {
@@ -33,7 +34,14 @@ async function runGameplayClockAndReceiptHarness(assert, gameplay) {
   // 1. Validate served manifest against declared randseed.gameplay.json
   const actualManifest = server.manifest();
   assert.equal(actualManifest.guardedHumanActionsVersion, 2);
-  assert.deepEqual(actualManifest.guardedHumanActions, ['move', 'join_seat']);
+  assert.deepEqual(actualManifest.guardedHumanActions, [
+    'move',
+    'join_seat',
+    'resign',
+    'offer_draw',
+    'accept_draw',
+    'decline_draw',
+  ]);
   if (gameplay) {
     assert.equal(gameplay.checkManifest(actualManifest), true);
   }
@@ -322,6 +330,7 @@ async function runGameplayClockAndReceiptHarness(assert, gameplay) {
 
 export default async function clockScenario({ assert, gameplay } = {}) {
   await runGameplayClockAndReceiptHarness(assert, gameplay);
+  await runControlActionsAndBotRosterHarness(assert, gameplay);
 
   const fake = createFakePlatformData();
   const server = createRandseedChessGameServer(

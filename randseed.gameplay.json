@@ -2,6 +2,10 @@
   "gameplayMode": "state-based",
   "actions": [
     "move",
-    "join_seat"
+    "join_seat",
+    "resign",
+    "offer_draw",
+    "accept_draw",
+    "decline_draw"
   ]
 }

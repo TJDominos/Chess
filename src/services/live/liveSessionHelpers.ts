@@ -153,6 +153,8 @@ export function createInitialLiveBackendState(
     lobby: createEmptyLobbySnapshot(),
     leaderboard: [],
     history: [],
+    historyStatus: 'idle',
+    historyError: null,
     activeTable: null,
     activeRole: 'player',
     actionPending: false,
@@ -180,9 +182,18 @@ export function appendRecordedMoveFrame(
   ];
 }
 
+const BRIDGE_GUARDED_ACTIONS = new Set<ChessActionPayload['type']>([
+  'move',
+  'join_seat',
+  'resign',
+  'offer_draw',
+  'accept_draw',
+  'decline_draw',
+]);
+
 export function serializeActionForBridge(action: ChessActionPayload): JsonValue {
   const payload: Record<string, JsonValue> = { type: action.type };
-  if (action.type === 'move' || action.type === 'join_seat') {
+  if (BRIDGE_GUARDED_ACTIONS.has(action.type)) {
     payload.action = action.type;
   }
   if (action.uci) payload.uci = action.uci;
@@ -191,13 +202,20 @@ export function serializeActionForBridge(action: ChessActionPayload): JsonValue 
   return payload;
 }
 
+export function formatArchiveHistoryError(error: unknown): string {
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return `Unable to read match history from Archive: ${error.message.trim()}`;
+  }
+  return 'Unable to read match history from RandSeed Archive. Please retry.';
+}
+
 export function formatActionRejectionNotice(code?: string): string | null {
   const normalized = code ?? 'INVALID_ACTION';
   if (normalized === 'BOT_DECLINED_DRAW') {
     return 'Bot declined the draw offer.';
   }
   if (normalized === 'ACTION_PRECONDITION_FAILED') {
-    return 'Board state changed — please confirm your move on the latest position.';
+    return 'Board state changed — please confirm your action on the latest position.';
   }
   if (normalized === 'NOT_YOUR_TURN' || normalized === 'MATCH_STARTING') {
     return null;

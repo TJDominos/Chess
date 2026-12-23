@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMoveActionGuard } from '../../shared/actionGuard';
+import { buildMatchControlActionGuard, buildMoveActionGuard } from '../../shared/actionGuard';
 import { toSeatStatsKey } from '../../shared/seatKey';
 import {
   ChessPlatformDataStore,
@@ -111,12 +111,26 @@ test('Suite 1: cold restart + repeated hydrate/rejoin/tick causes 0 drift and 0 
     liveInit.state,
     [aliceId, bobId]
   );
+  const r1Guard = buildMatchControlActionGuard({
+    matchId: afterMove.state.matchId,
+    action: 'resign',
+    ply: afterMove.state.history.length,
+    status: afterMove.state.status,
+    drawOfferBy: afterMove.state.drawOfferBy,
+    seatPlayerId: bobId,
+  });
   const afterResign = await liveServer.tick(
     {
       tick: 2,
       elapsedSeconds: 1.0,
       serverTimeMs: 1_750_000_205_000,
-      inputs: [{ playerId: bobId, actionId: 'r1', data: { type: 'resign' } }],
+      inputs: [
+        {
+          playerId: bobId,
+          actionId: 'r1',
+          data: { type: 'resign', action: 'resign', actionGuard: r1Guard },
+        },
+      ],
     },
     afterMove.state,
     [aliceId, bobId]
@@ -217,12 +231,26 @@ test('Suite 2: cross-room isolation prevents stale overwrites and mid-match reco
     players: [aliceId, carolId],
     options: { mode: 'pvp', sidePreference: 'white', skipCountdown: true, rated: true },
   });
+  const rBGuard = buildMatchControlActionGuard({
+    matchId: initB.state.matchId,
+    action: 'resign',
+    ply: initB.state.history.length,
+    status: initB.state.status,
+    drawOfferBy: initB.state.drawOfferBy,
+    seatPlayerId: carolId,
+  });
   const endB = await roomB.tick(
     {
       tick: 1,
       elapsedSeconds: 0.5,
       serverTimeMs: 1_750_001_005_000,
-      inputs: [{ playerId: carolId, actionId: 'b-r1', data: { type: 'resign' } }],
+      inputs: [
+        {
+          playerId: carolId,
+          actionId: 'b-r1',
+          data: { type: 'resign', action: 'resign', actionGuard: rBGuard },
+        },
+      ],
     },
     initB.state,
     [aliceId, carolId]
@@ -335,13 +363,27 @@ test('Suite 3: 500ms injected cloud IO latency keeps tick() and onPlayerJoin() n
   const lbElapsedMs = performance.now() - tLb0;
   assert.ok(lbElapsedMs < 80, `request_leaderboard tick blocked for ${lbElapsedMs.toFixed(1)}ms`);
 
+  const ioResignGuard = buildMatchControlActionGuard({
+    matchId: lbTick.state.matchId,
+    action: 'resign',
+    ply: lbTick.state.history.length,
+    status: lbTick.state.status,
+    drawOfferBy: lbTick.state.drawOfferBy,
+    seatPlayerId: bobId,
+  });
   const tEnd0 = performance.now();
   const endTick = await server.tick(
     {
       tick: 2,
       elapsedSeconds: 0.4,
       serverTimeMs: 1_750_002_002_000,
-      inputs: [{ playerId: bobId, actionId: 'io-resign', data: { type: 'resign' } }],
+      inputs: [
+        {
+          playerId: bobId,
+          actionId: 'io-resign',
+          data: { type: 'resign', action: 'resign', actionGuard: ioResignGuard },
+        },
+      ],
     },
     lbTick.state,
     [aliceId, bobId, 'io-spectator']

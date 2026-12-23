@@ -465,7 +465,7 @@ export function createChessAgentBridge(params: {
 
       const payload: ChessActionPayload = {
         type,
-        ...(type === 'move' || type === 'join_seat' ? { action: type } : {}),
+        action: type,
         uci: typeof actionObj.uci === 'string' ? actionObj.uci : undefined,
         seat: actionObj.seat === 'w' || actionObj.seat === 'b' ? actionObj.seat : undefined,
         actionGuard: typeof actionObj.actionGuard === 'string' ? actionObj.actionGuard : undefined,

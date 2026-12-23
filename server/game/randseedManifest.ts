@@ -70,10 +70,17 @@ export function buildChessGameManifest(): RandseedGameManifest {
   };
 }
 
-export function buildMatchResultUnits(state: AuthoritativeChessState): RandseedResultUnit[] {
+export function buildMatchResultUnits(
+  state: AuthoritativeChessState,
+  assignedRoster?: readonly string[]
+): RandseedResultUnit[] {
+  const assignedRosterSet =
+    assignedRoster && assignedRoster.length > 0 ? new Set(assignedRoster) : null;
   const seenPlayers = new Set<string>();
   const participants = (['w', 'b'] as ChessColor[]).flatMap((color) => {
     const seat = state.seats[color];
+    if (seat.kind !== 'human') return [];
+    if (assignedRosterSet && !assignedRosterSet.has(seat.playerId)) return [];
     if (seenPlayers.has(seat.playerId)) return [];
     seenPlayers.add(seat.playerId);
     const outcome: 'win' | 'loss' | 'draw' =
@@ -93,6 +100,10 @@ export function buildMatchResultUnits(state: AuthoritativeChessState): RandseedR
       },
     ];
   });
+
+  if (participants.length === 0) {
+    return [];
+  }
 
   return [
     {

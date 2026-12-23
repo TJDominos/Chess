@@ -109,11 +109,14 @@ export default function App() {
             <div className="flex-1 max-w-[1060px] h-full min-h-0 overflow-hidden flex items-center justify-center pt-10 px-1.5 md:pt-0 md:px-0">
               <HistoryView
                 history={client.history}
+                historyStatus={client.historyStatus}
+                historyError={client.historyError}
                 profile={client.profile}
                 currentPlayerId={client.playerId}
                 t={t}
                 onReplayMatch={ctrl.handleOpenHistoryReplay}
                 onQuickPlay={() => ctrl.handleNavChange('play')}
+                onRetryHistory={() => client.requestHistory(40)}
               />
             </div>
           ) : (

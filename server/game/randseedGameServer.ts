@@ -271,12 +271,15 @@ export function createRandseedChessGameServer(
         }
       }
 
+      const roster = resolveEffectiveRoster(state, players);
+
       // 4. Emit Result Units v1 once & schedule non-blocking durable settlement (or recover after restart)
       let resultUnits: RandseedResultUnit[] | undefined;
       if (state.status !== 'active' && !state.resultEmitted) {
         state.resultEmitted = true;
         stateChanged = true;
-        resultUnits = buildMatchResultUnits(state);
+        const builtUnits = buildMatchResultUnits(state, roster);
+        if (builtUnits.length > 0) resultUnits = builtUnits;
         asyncWorker.scheduleMatchSettlement(
           buildSettlementJobParams(state, resolveAuthoritativeTimestampMs(state, ctx))
         );
@@ -295,7 +298,6 @@ export function createRandseedChessGameServer(
         state.viewRev += 1;
       }
 
-      const roster = resolveEffectiveRoster(state, players);
       const playerViews = viewCache.projectForRoster(state, roster);
 
       return {

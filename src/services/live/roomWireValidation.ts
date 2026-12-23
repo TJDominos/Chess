@@ -6,12 +6,20 @@ import {
 } from '@randseed/game-sdk';
 import {
   buildJoinSeatActionGuard,
+  buildMatchControlActionGuard,
   buildMoveActionGuard,
   isValidActionGuard,
 } from '../../shared/actionGuard';
 import type { ChessActionPayload, ChessColor } from '../../shared/types';
 
-export const GUARDED_HUMAN_ACTIONS = new Set<ChessActionPayload['type']>(['move', 'join_seat']);
+export const GUARDED_HUMAN_ACTIONS = new Set<ChessActionPayload['type']>([
+  'move',
+  'join_seat',
+  'resign',
+  'offer_draw',
+  'accept_draw',
+  'decline_draw',
+]);
 
 export interface AuthoritativeWireState {
   version: number;
@@ -48,9 +56,19 @@ function getSeatOwnerFromWireState(
   return typeof pid === 'string' ? pid : '';
 }
 
+type WireGuardKey =
+  | 'move'
+  | 'join_seat'
+  | 'join_seat_w'
+  | 'join_seat_b'
+  | 'resign'
+  | 'offer_draw'
+  | 'accept_draw'
+  | 'decline_draw';
+
 function readIssuedGuardFromWireState(
   state: AuthoritativeWireState,
-  key: 'move' | 'join_seat' | 'join_seat_w' | 'join_seat_b'
+  key: WireGuardKey
 ): string | undefined {
   const guards = state.actionGuards;
   if (!guards || typeof guards !== 'object' || Array.isArray(guards)) return undefined;
@@ -86,6 +104,25 @@ export function buildGuardedActionToken(
       ply,
       whitePlayerId: getSeatOwnerFromWireState(state, 'w'),
       blackPlayerId: getSeatOwnerFromWireState(state, 'b'),
+    });
+  }
+  if (
+    action.type === 'resign' ||
+    action.type === 'offer_draw' ||
+    action.type === 'accept_draw' ||
+    action.type === 'decline_draw'
+  ) {
+    const issued = readIssuedGuardFromWireState(state, action.type);
+    if (issued) return issued;
+    const drawOfferBy: ChessColor | null =
+      state.drawOfferBy === 'w' || state.drawOfferBy === 'b' ? state.drawOfferBy : null;
+    return buildMatchControlActionGuard({
+      matchId: state.matchId,
+      action: action.type,
+      ply,
+      status: state.status,
+      drawOfferBy,
+      seatPlayerId: playerId,
     });
   }
   return undefined;

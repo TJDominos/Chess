@@ -74,3 +74,37 @@ export function buildJoinSeatActionGuard(params: JoinSeatActionGuardParams): str
   const token = `js:${safeMatch}:${seatTag}:${ply}:${digest}`;
   return token.slice(0, ACTION_GUARD_MAX_BYTES);
 }
+
+export type MatchControlActionType = 'resign' | 'offer_draw' | 'accept_draw' | 'decline_draw';
+
+export interface MatchControlActionGuardParams {
+  matchId: string;
+  action: MatchControlActionType;
+  ply: number;
+  status: string;
+  drawOfferBy: ChessColor | null;
+  seatPlayerId: string;
+}
+
+const CONTROL_ACTION_TAG: Record<MatchControlActionType, string> = {
+  resign: 'rs',
+  offer_draw: 'od',
+  accept_draw: 'ad',
+  decline_draw: 'dd',
+};
+
+/**
+ * Builds a deterministic 1-128 byte ASCII `[A-Za-z0-9._:-]` guard token for
+ * `resign`, `offer_draw`, `accept_draw`, and `decline_draw`.
+ */
+export function buildMatchControlActionGuard(params: MatchControlActionGuardParams): string {
+  const safeMatch = sanitizeGuardSegment(params.matchId, 48);
+  const tag = CONTROL_ACTION_TAG[params.action];
+  const ply = Math.max(0, Math.floor(params.ply));
+  const drawTag = params.drawOfferBy ?? 'n';
+  const digest = fnv1aHex8(
+    `${params.matchId}|${params.action}|${ply}|${params.status}|${drawTag}|${params.seatPlayerId}`
+  );
+  const token = `${tag}:${safeMatch}:${ply}:${drawTag}:${digest}`;
+  return token.slice(0, ACTION_GUARD_MAX_BYTES);
+}

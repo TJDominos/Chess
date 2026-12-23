@@ -8,7 +8,9 @@ import {
 import gameplayProfile from '../../randseed.gameplay.json' with { type: 'json' };
 import {
   buildJoinSeatActionGuard,
+  buildMatchControlActionGuard,
   buildMoveActionGuard,
+  type MatchControlActionType,
 } from '../../src/shared/actionGuard.ts';
 import {
   BOT_PROFILES,
@@ -94,6 +96,27 @@ export function makeBotSeat(botLevel: BotLevel): TableSeat {
     titleCode: tier.titleCode,
     connected: true,
   };
+}
+
+function verifyControlActionGuard(
+  state: AuthoritativeChessState,
+  playerId: string,
+  actionType: MatchControlActionType,
+  action: ChessActionPayload,
+  options?: ApplyActionOptions
+): boolean {
+  if (options?.requireActionGuard !== false || action.actionGuard !== undefined) {
+    const expectedGuard = buildMatchControlActionGuard({
+      matchId: state.matchId,
+      action: actionType,
+      ply: state.history.length,
+      status: state.status,
+      drawOfferBy: state.drawOfferBy,
+      seatPlayerId: playerId,
+    });
+    return matchesGameplayAction(gameplayProfile, actionType, action, expectedGuard);
+  }
+  return action.action === undefined || action.action === actionType;
 }
 
 /**
@@ -185,6 +208,9 @@ export function applyChessPlayerAction(
   if (state.status !== 'active') return { accepted: false, reason: 'MATCH_ALREADY_ENDED' };
 
   if (actionType === 'resign') {
+    if (!verifyControlActionGuard(state, playerId, 'resign', action, options)) {
+      return { accepted: false, reason: 'ACTION_PRECONDITION_FAILED' };
+    }
     state.status = 'resigned';
     state.winner = playerColor === 'w' ? 'b' : 'w';
     state.drawOfferBy = null;
@@ -192,6 +218,9 @@ export function applyChessPlayerAction(
   }
 
   if (actionType === 'offer_draw') {
+    if (!verifyControlActionGuard(state, playerId, 'offer_draw', action, options)) {
+      return { accepted: false, reason: 'ACTION_PRECONDITION_FAILED' };
+    }
     if (state.drawOfferBy === playerColor) {
       return { accepted: false, reason: 'DRAW_ALREADY_OFFERED' };
     }
@@ -211,6 +240,9 @@ export function applyChessPlayerAction(
   }
 
   if (actionType === 'accept_draw') {
+    if (!verifyControlActionGuard(state, playerId, 'accept_draw', action, options)) {
+      return { accepted: false, reason: 'ACTION_PRECONDITION_FAILED' };
+    }
     if (!state.drawOfferBy || state.drawOfferBy === playerColor) {
       return { accepted: false, reason: 'NO_INCOMING_DRAW_OFFER' };
     }
@@ -221,6 +253,9 @@ export function applyChessPlayerAction(
   }
 
   if (actionType === 'decline_draw') {
+    if (!verifyControlActionGuard(state, playerId, 'decline_draw', action, options)) {
+      return { accepted: false, reason: 'ACTION_PRECONDITION_FAILED' };
+    }
     if (!state.drawOfferBy || state.drawOfferBy === playerColor) {
       return { accepted: false, reason: 'NO_INCOMING_DRAW_OFFER' };
     }

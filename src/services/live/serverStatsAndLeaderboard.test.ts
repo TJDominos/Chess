@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { RoomPlayer, RoomSnapshot } from '@randseed/game-sdk';
+import { buildMatchControlActionGuard } from '../../shared/actionGuard';
 import { INITIAL_FEN } from '../../shared/chessEngine';
 import { toSeatStatsKey } from '../../shared/seatKey';
 import {
@@ -113,12 +114,26 @@ test('server init hydrates durable seatStats and leaderboard, delivers non-block
   assert.ok(afterSortDeliverTick.state.viewRev > revAfterInit);
 
   // 3. Bob resigns -> tick finishes match non-blockingly and schedules async settlement
+  const resignGuard = buildMatchControlActionGuard({
+    matchId: afterSortDeliverTick.state.matchId,
+    action: 'resign',
+    ply: afterSortDeliverTick.state.history.length,
+    status: afterSortDeliverTick.state.status,
+    drawOfferBy: afterSortDeliverTick.state.drawOfferBy,
+    seatPlayerId: bobId,
+  });
   const endTick = await server.tick(
     {
       tick: 3,
       elapsedSeconds: 1.0,
       serverTimeMs: 1700000100000,
-      inputs: [{ playerId: bobId, actionId: 'act-resign-1', data: { type: 'resign' } }],
+      inputs: [
+        {
+          playerId: bobId,
+          actionId: 'act-resign-1',
+          data: { type: 'resign', action: 'resign', actionGuard: resignGuard },
+        },
+      ],
     },
     afterSortDeliverTick.state,
     [aliceId, bobId]

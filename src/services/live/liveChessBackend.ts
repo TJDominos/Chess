@@ -1,28 +1,22 @@
 import {
   RoomClientError,
   type AgentGameBridge,
+  type ArchiveHistoryPage,
   type JsonValue,
   type RoomConnectionStatus,
   type RoomPlayer,
   type RoomSnapshot,
 } from '@randseed/game-sdk';
 import { isLiveBackendMode } from '../../config/backendMode';
+import type { ChessActionPayload, MatchHistoryRecord } from '../../shared/types';
 import type {
-  ChessActionPayload,
-  MatchHistoryRecord,
-  RoomTableSnapshot,
-} from '../../shared/types';
-import {
-  type ChessBackendCallbacks,
-  type ChessBackendState,
-  type CreateChallengeInput,
-  type IChessBackendClient,
-  type OpenBotTableInput,
+  ChessBackendCallbacks,
+  ChessBackendState,
+  CreateChallengeInput,
+  IChessBackendClient,
+  OpenBotTableInput,
 } from '../contracts/chessBackendContract';
-import {
-  hydrateHistoryRecordFromReplay,
-  mapArchiveHistoryToRecords,
-} from './liveArchiveMapper';
+import { hydrateHistoryRecordFromReplay, mapArchiveHistoryToRecords } from './liveArchiveMapper';
 import { LiveCloudProgressSyncer } from './liveCloudProgress';
 import {
   projectRoomPlayersToOnlineSummaries,
@@ -33,6 +27,7 @@ import {
   buildRoomStatusPatch,
   buildSessionResetPatch,
   createInitialLiveBackendState,
+  formatArchiveHistoryError,
   getSavedLiveDisplayName,
   mergeHydratedHistory,
   playTableMoveSound,
@@ -40,10 +35,7 @@ import {
   serializeActionForBridge,
   tableSnapshotToHistoryRecord,
 } from './liveSessionHelpers';
-import {
-  executeGuardedRoomAction,
-  executeReadyForNextMatch,
-} from './liveRoomActionExecutor';
+import { executeGuardedRoomAction, executeReadyForNextMatch } from './liveRoomActionExecutor';
 import {
   RandseedRoomSessionAdapter,
   type AuthoritativeWireState,
@@ -58,21 +50,11 @@ import {
   queryRandseedArchiveReplay,
   signalRandseedGameReady,
 } from './randseedSdkRuntime';
-import {
-  RoomEpochGate,
-  shouldRetryRoomConnectOnce,
-} from './roomLifecycleGuard';
+import { RoomEpochGate, shouldRetryRoomConnectOnce } from './roomLifecycleGuard';
 
-/**
- * Production Live Real-Time Backend Client (`VITE_BACKEND_MODE=live`).
- *
- * Strictly compliant with `@randseed/game-sdk@0.18.0` + `@randseed/server-sdk`:
- * - Generational `RoomEpochGate` drops stale callbacks/responses after room switches.
- * - Input Gate stays locked during join/reconnect/pause until fresh authoritative snapshot lands;
- *   terminal states (`closed`/`error`) are never reopened by late snapshots.
- * - Restrained connect retry: at most 1 bounded retry ONLY on `ROOM_SCOPE_CHANGED` or fast
- *   transient disconnect; timeouts and 4xx permanent errors surface immediately.
- */
+export type ArchiveHistoryLoader = (limit: number, offset: number) => Promise<ArchiveHistoryPage | null>;
+
+/** Production Live Real-Time Backend Client (`VITE_BACKEND_MODE=live`, `@randseed/game-sdk@0.18.0`). */
 export class LiveChessBackendClient implements IChessBackendClient {
   private callbacks: ChessBackendCallbacks;
   private state: ChessBackendState;
@@ -86,16 +68,18 @@ export class LiveChessBackendClient implements IChessBackendClient {
   private epochGate = new RoomEpochGate();
   private historyRequestSeq = 0;
   private roomClientFactory?: RandseedRoomClientFactory;
+  private archiveHistoryLoader?: ArchiveHistoryLoader;
 
   constructor(
     callbacks: ChessBackendCallbacks,
-    options?: { roomClientFactory?: RandseedRoomClientFactory }
+    options?: { roomClientFactory?: RandseedRoomClientFactory; archiveHistoryLoader?: ArchiveHistoryLoader }
   ) {
-    if (!options?.roomClientFactory && !isLiveBackendMode()) {
+    if (!options?.roomClientFactory && !options?.archiveHistoryLoader && !isLiveBackendMode()) {
       throw new Error('LiveChessBackendClient cannot be instantiated in mock mode.');
     }
     this.callbacks = callbacks;
     this.roomClientFactory = options?.roomClientFactory;
+    this.archiveHistoryLoader = options?.archiveHistoryLoader;
     this.state = createInitialLiveBackendState(inspectRandseedPlatform());
   }
 
@@ -227,15 +211,30 @@ export class LiveChessBackendClient implements IChessBackendClient {
   }
 
   requestHistory(limit = 40, offset = 0): void {
-    if (!this.state.shellStatus.gameId) return;
+    if (!this.archiveHistoryLoader && !this.state.shellStatus.gameId) return;
     const reqSeq = ++this.historyRequestSeq;
-    void queryRandseedArchiveHistory(limit, offset)
+    this.patchState({ historyStatus: 'loading', historyError: null });
+    const loader = this.archiveHistoryLoader ?? queryRandseedArchiveHistory;
+    void loader(limit, offset)
       .then((page) => {
-        if (this.disposed || reqSeq !== this.historyRequestSeq || !page) return;
+        if (this.disposed || reqSeq !== this.historyRequestSeq) return;
+        if (!page) {
+          this.patchState({ historyStatus: 'ready', historyError: null });
+          return;
+        }
         const mapped = mapArchiveHistoryToRecords(page.items, this.state.playerId);
-        this.patchState({ history: mergeHydratedHistory(this.state.history, mapped) });
+        this.patchState({
+          history: mergeHydratedHistory(this.state.history, mapped),
+          historyStatus: 'ready',
+          historyError: null,
+        });
       })
-      .catch(() => {});
+      .catch((err: unknown) => {
+        if (this.disposed || reqSeq !== this.historyRequestSeq) return;
+        const msg = formatArchiveHistoryError(err);
+        this.patchState({ historyStatus: 'error', historyError: msg });
+        this.callbacks.onNotice?.(msg);
+      });
   }
 
   async loadMatchReplay(matchId: string): Promise<MatchHistoryRecord | null> {

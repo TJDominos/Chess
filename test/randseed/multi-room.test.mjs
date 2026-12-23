@@ -121,15 +121,27 @@ export default async function multiRoomScenario(context) {
     players: ['traveler', 'opponent-b'],
     options: { mode: 'pvp', sidePreference: 'white', skipCountdown: true },
   });
+  const resignBGuard = buildGuardedActionToken({ type: 'resign' }, initB.state, 'opponent-b');
   const winB = roomB.tick(
     {
       tick: 1,
       elapsedSeconds: 1.0,
       serverTimeMs: 1_760_010_005_000,
-      inputs: [{ playerId: 'opponent-b', actionId: 'b-resign', data: { type: 'resign' } }],
+      inputs: [
+        {
+          playerId: 'opponent-b',
+          actionId: 'b-resign',
+          data: { type: 'resign', action: 'resign', actionGuard: resignBGuard },
+        },
+      ],
     },
     initB.state,
     ['traveler', 'opponent-b']
+  );
+  assert.equal(winB.actionResults?.[0]?.status, 'applied');
+  assert.deepEqual(
+    winB.resultUnits?.[0]?.participants.map((p) => p.playerId).sort(),
+    ['opponent-b', 'traveler']
   );
   await roomB.flushBackgroundJobs();
   const cloudTraveler = fake.getRecord(CHESS_SEAT_STATS_COLLECTION, toSeatStatsKey('traveler'));

@@ -1,6 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Clock, History, Play, Swords } from 'lucide-react';
+import {
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  History,
+  Play,
+  RefreshCw,
+  Swords,
+} from 'lucide-react';
 import { TIME_CONTROLS, type MatchHistoryRecord, type PlayerProfile } from '../shared/types';
+import type { ArchiveHistoryStatus } from '../services/contracts/chessBackendContract';
 import {
   formatRelativeTime,
   formatTimeControlHuman,
@@ -9,11 +19,14 @@ import {
 
 interface HistoryViewProps {
   history: MatchHistoryRecord[];
+  historyStatus?: ArchiveHistoryStatus;
+  historyError?: string | null;
   profile?: PlayerProfile | null;
   currentPlayerId: string;
   t: TranslationDict;
   onReplayMatch: (record: MatchHistoryRecord) => void;
   onQuickPlay: () => void;
+  onRetryHistory?: () => void;
 }
 
 const ITEMS_PER_PAGE = 5;
@@ -53,11 +66,14 @@ function getStatusReason(status: MatchHistoryRecord['status'], t: TranslationDic
 
 export const HistoryView: React.FC<HistoryViewProps> = ({
   history,
+  historyStatus = 'ready',
+  historyError = null,
   profile,
   currentPlayerId,
   t,
   onReplayMatch,
   onQuickPlay,
+  onRetryHistory,
 }) => {
   const [page, setPage] = useState(0);
   const nowMs = Date.now();
@@ -98,22 +114,70 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
       {/* Paginated Match History List (Zero Scrollbars) */}
       <div className="flex-1 min-h-0 flex flex-col divide-y divide-[#EFECE6] overflow-hidden">
-        {visible.length === 0 ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-center px-4 gap-2">
-            <div className="w-12 h-12 rounded-xl bg-[#F4F2EE] border border-[#E4E0D8] flex items-center justify-center text-[#8B8276]">
-              <History className="w-6 h-6" />
-            </div>
-            <p className="text-base font-semibold text-[#1F1D1A]">{t.history.emptyTitle}</p>
-            <p className="text-xs sm:text-sm text-[#666057] max-w-sm">{t.history.emptySub}</p>
-            <button
-              type="button"
-              onClick={onQuickPlay}
-              className="mt-2 h-10 px-4 rounded-lg bg-[#3B7A57] hover:bg-[#2E6346] text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors"
-            >
-              <Swords className="w-4 h-4" />
-              <span>{t.common.playNow}</span>
-            </button>
+        {historyStatus === 'error' && visible.length > 0 && (
+          <div
+            role="alert"
+            className="shrink-0 mb-2 px-3 py-2 rounded-lg bg-[#FDF2F2] border border-[#E8C5C3] flex items-center justify-between gap-2 text-xs text-[#8C2B25]"
+          >
+            <span className="flex items-center gap-1.5 min-w-0 truncate">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {historyError ?? 'Unable to refresh match history from Archive.'}
+              </span>
+            </span>
+            {onRetryHistory && (
+              <button
+                type="button"
+                onClick={onRetryHistory}
+                className="shrink-0 h-7 px-2.5 rounded-md bg-[#8C2B25] hover:bg-[#71221D] text-white font-semibold flex items-center gap-1 transition-colors"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Retry</span>
+              </button>
+            )}
           </div>
+        )}
+        {visible.length === 0 ? (
+          historyStatus === 'error' ? (
+            <div
+              role="alert"
+              className="flex-1 flex flex-col items-center justify-center text-center px-4 gap-2"
+            >
+              <div className="w-12 h-12 rounded-xl bg-[#FDF2F2] border border-[#E8C5C3] flex items-center justify-center text-[#C23B33]">
+                <AlertCircle className="w-6 h-6" />
+              </div>
+              <p className="text-base font-semibold text-[#1F1D1A]">History Unavailable</p>
+              <p className="text-xs sm:text-sm text-[#666057] max-w-sm">
+                {historyError ?? 'Unable to load match history from RandSeed Archive.'}
+              </p>
+              {onRetryHistory && (
+                <button
+                  type="button"
+                  onClick={onRetryHistory}
+                  className="mt-2 h-10 px-4 rounded-lg bg-[#6D271C] hover:bg-[#531C13] text-[#FBF4E4] text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>Retry</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col items-center justify-center text-center px-4 gap-2">
+              <div className="w-12 h-12 rounded-xl bg-[#F4F2EE] border border-[#E4E0D8] flex items-center justify-center text-[#8B8276]">
+                <History className="w-6 h-6" />
+              </div>
+              <p className="text-base font-semibold text-[#1F1D1A]">{t.history.emptyTitle}</p>
+              <p className="text-xs sm:text-sm text-[#666057] max-w-sm">{t.history.emptySub}</p>
+              <button
+                type="button"
+                onClick={onQuickPlay}
+                className="mt-2 h-10 px-4 rounded-lg bg-[#3B7A57] hover:bg-[#2E6346] text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors"
+              >
+                <Swords className="w-4 h-4" />
+                <span>{t.common.playNow}</span>
+              </button>
+            </div>
+          )
         ) : (
           visible.map((rec) => {
             const playedWhite = rec.white.playerId === currentPlayerId;
