@@ -51,39 +51,44 @@ export function hasRandseedDocumentChannel(): boolean {
   return Boolean(hostChannel);
 }
 
+function parseExactHttpOrigin(value: unknown): string | null {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.origin === raw
+      ? parsed.origin
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveTrustedShellOrigin(): string | null {
+  if (typeof window !== 'undefined') {
+    const hostChannel = (window as unknown as { __randseedRuntimeV1?: { origin?: unknown } })
+      .__randseedRuntimeV1;
+    const fromChannel = parseExactHttpOrigin(hostChannel?.origin);
+    if (fromChannel) return fromChannel;
+  }
+
   try {
     const fromPlatform = getRandseedHostOrigin();
     if (fromPlatform) return fromPlatform;
   } catch {
-    // Malformed metadata fails closed
     return null;
   }
 
   const fromBuildEnv =
     typeof import.meta.env !== 'undefined'
-      ? String(import.meta.env.VITE_RANDSEED_PLAYER_SHELL_ORIGIN ?? '').trim()
-      : '';
-  if (fromBuildEnv) {
-    try {
-      const parsed = new URL(fromBuildEnv);
-      if (
-        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
-        parsed.origin === fromBuildEnv
-      ) {
-        return parsed.origin;
-      }
-    } catch {
-      return null;
-    }
-  }
+      ? parseExactHttpOrigin(import.meta.env.VITE_RANDSEED_PLAYER_SHELL_ORIGIN)
+      : null;
+  if (fromBuildEnv) return fromBuildEnv;
 
   if (typeof document !== 'undefined' && document.referrer) {
     try {
       const refOrigin = new URL(document.referrer).origin;
-      if (TRUSTED_SHELL_ORIGINS.has(refOrigin)) {
-        return refOrigin;
-      }
+      if (TRUSTED_SHELL_ORIGINS.has(refOrigin)) return refOrigin;
     } catch {
       // Ignore malformed referrer
     }
@@ -168,9 +173,8 @@ export function initRandseedRuntime(
     return null;
   }
 
-  const hostOrigin = resolveTrustedShellOrigin() ?? undefined;
   const hasChannel = hasRandseedDocumentChannel();
-  if (!hasChannel && !hostOrigin) {
+  if (!hasChannel) {
     runtimeUnavailableReason = 'HOST_UNAVAILABLE';
     callbacks?.onUnavailable?.('HOST_UNAVAILABLE');
     return null;
@@ -179,7 +183,6 @@ export function initRandseedRuntime(
   if (!runtimeClientInstance) {
     try {
       const runtime = new RuntimeClient({
-        ...(hostOrigin ? { hostOrigin } : {}),
         readinessMode: 'game',
         viewport: {
           designWidth: MAX_RUNTIME_FRAME_WIDTH,
@@ -430,7 +433,7 @@ export function createChessAgentBridge(params: {
   onError?: (error: unknown) => void;
 }): AgentGameBridge | null {
   const status = inspectRandseedPlatform();
-  if (!status.gameId || !status.hostOrigin) {
+  if (!status.gameId || !hasRandseedDocumentChannel()) {
     return null;
   }
 
@@ -480,5 +483,9 @@ export function createChessAgentBridge(params: {
     onError: params.onError,
   };
 
-  return new AgentGameBridge(status.gameId, status.hostOrigin, adapter);
+  try {
+    return new AgentGameBridge(status.gameId, undefined, adapter);
+  } catch {
+    return null;
+  }
 }
