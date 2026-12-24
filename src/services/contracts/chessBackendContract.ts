@@ -73,6 +73,7 @@ export interface ChessBackendCallbacks {
   onStateChange: (state: ChessBackendState) => void;
   onTableOpened?: (role: 'player' | 'spectator') => void;
   onNotice?: (message: string) => void;
+  onDrawDeclined?: (info: { tableId: string; declinedByName: string }) => void;
 }
 
 /**

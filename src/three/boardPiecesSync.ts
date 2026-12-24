@@ -91,6 +91,9 @@ export function createBoardSyncHandlers(
 
   const syncOverlays = (force = false) => {
     const snap = getProps();
+    const endgameKey = snap.endgameOverlay
+      ? `${snap.endgameOverlay.kingKind ?? ''}:${snap.endgameOverlay.kingSquare ?? ''}:${snap.endgameOverlay.sealedSquares.join(',')}:${snap.endgameOverlay.arrows.map((a) => `${a.from}-${a.to}-${a.kind}`).join(',')}`
+      : '';
     const key = [
       snap.lastMove ? `${snap.lastMove.from}-${snap.lastMove.to}` : '',
       snap.selectedSquare ?? '',
@@ -100,6 +103,7 @@ export function createBoardSyncHandlers(
       snap.lessonTargets.join(','),
       snap.legalTargets.map((t) => `${t.to}${t.isCapture ? 'x' : ''}`).join(','),
       snap.hintMove ? `${snap.hintMove.from}-${snap.hintMove.to}` : '',
+      endgameKey,
     ].join('|');
 
     if (!force && key === lastOverlayKey) return;
@@ -179,6 +183,37 @@ export function createBoardSyncHandlers(
       );
     }
 
+    if (snap.endgameOverlay) {
+      const { kingSquare, kingKind, sealedSquares, arrows } = snap.endgameOverlay;
+      for (const sq of sealedSquares) {
+        const tile = new THREE.Mesh(sqPlaneGeo, materials.sealedSquareMaterial);
+        const p = squareToWorld(sq);
+        tile.position.set(p.x, 0.021, p.z);
+        overlayGroup.add(tile);
+      }
+
+      if (kingKind === 'stalemate' && kingSquare) {
+        const ring = new THREE.Mesh(checkRingGeo, materials.stalemateRingMaterial);
+        const p = squareToWorld(kingSquare);
+        ring.position.set(p.x, 0.052, p.z);
+        ring.scale.set(1.07, 1.07, 1.07);
+        overlayGroup.add(ring);
+      }
+
+      for (const arrow of arrows) {
+        const isMate = arrow.kind === 'checkmate';
+        overlayGroup.add(
+          buildHintArrow3D(
+            arrow.from,
+            arrow.to,
+            isMate ? materials.checkmateArrowMaterial : materials.cutoffArrowMaterial,
+            lastHintMeshGeos,
+            isMate ? 0.23 : 0.17
+          )
+        );
+      }
+    }
+
     for (const [sq, entry] of pieceMap.entries()) {
       const isAnimating = moveAnims.some((a) => a.group === entry.group);
       if (!isAnimating) {
@@ -253,7 +288,7 @@ export function createBoardSyncHandlers(
           targetScale: CAPTURED_PIECE_SCALE,
           keepOnTray: true,
           startTime: now,
-          durationMs: 380,
+          durationMs: 240,
         });
       } else {
         const fallbackEnd = victim.group.position.clone();
@@ -311,7 +346,7 @@ export function createBoardSyncHandlers(
         to: toPos,
         arcHeight: isKnight ? 1.25 : 0.44,
         startTime: now,
-        durationMs: isKnight ? 320 : 250,
+        durationMs: isKnight ? 195 : 150,
       });
 
       const castlingRookMoves: Record<string, [string, string]> = {
@@ -334,7 +369,7 @@ export function createBoardSyncHandlers(
             to: squareToWorld(rTo),
             arcHeight: 0.34,
             startTime: now,
-            durationMs: 270,
+            durationMs: 170,
           });
         }
       }

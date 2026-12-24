@@ -1,7 +1,16 @@
 export type ChessColor = 'w' | 'b';
 export type SidePreference = 'white' | 'black' | 'random';
 export type RoomMode = 'pvp' | 'bot';
-export type BotLevel = 'novice' | 'club' | 'tactician';
+export type BotLevel =
+  | 'lv0_spark'
+  | 'lv1_sentinel'
+  | 'lv2_valkyrie'
+  | 'lv3_endgame'
+  | 'lv4_obsidian'
+  | 'novice'
+  | 'club'
+  | 'tactician'
+  | (string & {});
 export type OpponentMode = 'human';
 
 export type TimeControlId =
@@ -44,30 +53,70 @@ export interface BotProfileSpec {
   tagline: string;
 }
 
-export const BOT_PROFILES: Record<BotLevel, BotProfileSpec> = {
-  novice: {
-    level: 'novice',
-    id: 'bot-novice',
-    name: 'Chess Pro Easy',
+export const BOT_PROFILES: Record<string, BotProfileSpec> = {
+  lv0_spark: {
+    level: 'lv0_spark',
+    id: 'bot-lv0-spark',
+    name: 'Pawn Spark',
     elo: 800,
     titleCode: 'BEG',
-    tagline: '1-ply evaluation with beginner noise',
+    tagline: 'Heuristic Explorer · Lv.0',
+  },
+  lv1_sentinel: {
+    level: 'lv1_sentinel',
+    id: 'bot-lv1-sentinel',
+    name: 'Amber Rook',
+    elo: 1050,
+    titleCode: 'NOV',
+    tagline: 'Positional Alpha-Beta · Lv.1',
+  },
+  lv2_valkyrie: {
+    level: 'lv2_valkyrie',
+    id: 'bot-lv2-valkyrie',
+    name: 'Crimson Knight',
+    elo: 1250,
+    titleCode: 'D',
+    tagline: 'Quiescence Tactician · Lv.2',
+  },
+  lv3_endgame: {
+    level: 'lv3_endgame',
+    id: 'bot-lv3-endgame',
+    name: 'Ivory Bishop',
+    elo: 1450,
+    titleCode: 'C',
+    tagline: 'Endgame Mop-Up Engine · Lv.3',
+  },
+  lv4_obsidian: {
+    level: 'lv4_obsidian',
+    id: 'bot-lv4-obsidian',
+    name: 'Obsidian Queen',
+    elo: 1650,
+    titleCode: 'B',
+    tagline: 'Master TT + Killer · Lv.4',
+  },
+  novice: {
+    level: 'lv0_spark',
+    id: 'bot-lv0-spark',
+    name: 'Pawn Spark',
+    elo: 800,
+    titleCode: 'BEG',
+    tagline: 'Heuristic Explorer · Lv.0',
   },
   club: {
-    level: 'club',
-    id: 'bot-club',
-    name: 'Chess Pro Medium',
-    elo: 1200,
+    level: 'lv2_valkyrie',
+    id: 'bot-lv2-valkyrie',
+    name: 'Crimson Knight',
+    elo: 1250,
     titleCode: 'D',
-    tagline: '2-ply Alpha-Beta search & captures',
+    tagline: 'Quiescence Tactician · Lv.2',
   },
   tactician: {
-    level: 'tactician',
-    id: 'bot-tactician',
-    name: 'Chess Pro Hard',
-    elo: 1600,
+    level: 'lv4_obsidian',
+    id: 'bot-lv4-obsidian',
+    name: 'Obsidian Queen',
+    elo: 1650,
     titleCode: 'B',
-    tagline: 'Sharp 3-ply Alpha-Beta tactical search',
+    tagline: 'Master TT + Killer · Lv.4',
   },
 };
 

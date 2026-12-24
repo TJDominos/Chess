@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { NavSection } from '../components/BoardSidePanel';
 import type { ModalMode } from '../components/ChallengeModal';
 import type { PlayerHudClockConfig } from '../components/MatchPlayerHud';
@@ -15,15 +15,25 @@ import {
   getAttackedFriendlySquares,
   INITIAL_FEN,
 } from '../shared/chessEngine';
+import {
+  computeOptimisticMovePreview,
+  detectPvpDrawDeclined,
+  doesDrawModalBlockMoves,
+  resolveDrawModalState,
+  type DrawDeclinedNotice,
+  type OptimisticMovePreview,
+} from '../shared/chessInteractionHelpers';
 import type {
   ChessColor,
   MatchHistoryRecord,
   OnlinePlayerSummary,
+  RoomTableSnapshot,
   SidePreference,
   TableSeat,
   TimeControlId,
 } from '../shared/types';
 import { useChessClient } from './useChessClient';
+import { useEndgameOverlay } from './useEndgameOverlay';
 
 const ASSIST_GUIDES_KEY = 'chess_pro_assist_guides_v1';
 const ASSIST_THREATS_KEY = 'chess_pro_assist_threats_v1';
@@ -32,12 +42,10 @@ const EMPTY_STRING_ARRAY: string[] = [];
 function loadSavedBoolean(key: string, fallback: boolean): boolean {
   try {
     const val = localStorage.getItem(key);
-    if (val === 'true') return true;
-    if (val === 'false') return false;
+    return val === 'true' ? true : val === 'false' ? false : fallback;
   } catch {
-    // ignore
+    return fallback;
   }
-  return fallback;
 }
 
 export function useChessAppController() {
@@ -73,7 +81,7 @@ export function useChessAppController() {
     };
   }, []);
 
-  const [quickOpponent, setQuickOpponent] = useState<QuickOpponentId>('club');
+  const [quickOpponent, setQuickOpponent] = useState<QuickOpponentId>('lv2_valkyrie');
   const [quickSide, setQuickSide] = useState<SidePreference>('white');
   const [quickClock, setQuickClock] = useState<TimeControlId>('5+0');
 
@@ -87,6 +95,20 @@ export function useChessAppController() {
   const [showThreatAlerts, setShowThreatAlerts] = useState(() => loadSavedBoolean(ASSIST_THREATS_KEY, false));
   const [coachHintMove, setCoachHintMove] = useState<{ from: string; to: string } | null>(null);
   const [viewPly, setViewPly] = useState<number | null>(null);
+  const [drawDeclinedNotice, setDrawDeclinedNotice] = useState<DrawDeclinedNotice | null>(null);
+  const drawNoticeSeqRef = useRef(0);
+  const prevTableRef = useRef<RoomTableSnapshot | null>(null);
+  const [pendingLocalMove, setPendingLocalMove] = useState<OptimisticMovePreview | null>(null);
+
+  const handleDrawDeclined = useCallback((info: { tableId: string; declinedByName: string }) => {
+    drawNoticeSeqRef.current += 1;
+    setDrawDeclinedNotice({
+      id: drawNoticeSeqRef.current,
+      tableId: info.tableId,
+      declinedByName: info.declinedByName,
+    });
+    setMobileDrawer('board');
+  }, []);
 
   const handleTableOpened = useCallback((_role: 'player' | 'spectator') => {
     setNav('play');
@@ -96,19 +118,28 @@ export function useChessAppController() {
     setDismissedSettlementTableId(null);
     setViewPly(null);
     setCoachHintMove(null);
+    setDrawDeclinedNotice(null);
+    setPendingLocalMove(null);
     setMobileDrawer('board');
   }, []);
 
-  const client = useChessClient(handleTableOpened);
+  const client = useChessClient(handleTableOpened, handleDrawDeclined);
   const activeTable = client.activeTable;
 
   useEffect(() => {
-    if (!activeTable) return;
+    if (!activeTable) {
+      setDrawDeclinedNotice(null);
+      setPendingLocalMove(null);
+      prevTableRef.current = null;
+      return;
+    }
     setViewPly(null);
     setCoachHintMove(null);
     setBoardStartPromptOpen(false);
     setSettlementReadyTableId(null);
     setDismissedSettlementTableId(null);
+    setDrawDeclinedNotice(null);
+    setPendingLocalMove(null);
     setOrientation(activeTable.seats.b.playerId === client.playerId ? 'b' : 'w');
   }, [activeTable?.tableId, client.playerId]);
 
@@ -133,28 +164,36 @@ export function useChessAppController() {
 
   useEffect(() => {
     setCoachHintMove(null);
-  }, [activeTable?.fen]);
+    setPendingLocalMove((prev) =>
+      prev && activeTable && prev.tableId === activeTable.tableId && prev.baseFen === activeTable.fen
+        ? prev
+        : null
+    );
+  }, [activeTable?.tableId, activeTable?.fen]);
+
+  useEffect(() => {
+    if (!client.actionPending) {
+      setPendingLocalMove(null);
+    }
+  }, [client.actionPending]);
 
   const handleChangeLocale = (next: Locale) => {
     setLocale(next);
     saveLocale(next);
   };
 
-  const toggleMoveGuides = () => {
-    setShowMoveGuides((prev) => {
+  const toggleAssistFlag = (
+    setter: Dispatch<SetStateAction<boolean>>,
+    storageKey: string
+  ) => {
+    setter((prev) => {
       const next = !prev;
-      try { localStorage.setItem(ASSIST_GUIDES_KEY, String(next)); } catch { /* ignore */ }
+      try { localStorage.setItem(storageKey, String(next)); } catch { /* ignore */ }
       return next;
     });
   };
-
-  const toggleThreatAlerts = () => {
-    setShowThreatAlerts((prev) => {
-      const next = !prev;
-      try { localStorage.setItem(ASSIST_THREATS_KEY, String(next)); } catch { /* ignore */ }
-      return next;
-    });
-  };
+  const toggleMoveGuides = () => toggleAssistFlag(setShowMoveGuides, ASSIST_GUIDES_KEY);
+  const toggleThreatAlerts = () => toggleAssistFlag(setShowThreatAlerts, ASSIST_THREATS_KEY);
 
   const handleSelectQuickSide = (side: SidePreference) => {
     setQuickSide(side);
@@ -229,15 +268,27 @@ export function useChessAppController() {
   const activePly = activeTable ? (viewPly ?? activeTable.history.length) : 0;
   const isReviewing = activeTable !== null && viewPly !== null && viewPly < activeTable.history.length;
 
+  const effectiveOptimisticMove =
+    showingActiveTable &&
+    activeTable &&
+    !isReviewing &&
+    pendingLocalMove &&
+    pendingLocalMove.tableId === activeTable.tableId &&
+    pendingLocalMove.baseFen === activeTable.fen
+      ? pendingLocalMove
+      : null;
+
   const displayedFen =
     showingHistoryReplay && replayRecord
       ? replayPly === 0
         ? replayRecord.initialFen
         : replayRecord.moves[replayPly - 1]?.fenAfter ?? replayRecord.finalFen
       : showingActiveTable && activeTable
-        ? activePly === 0
-          ? activeTable.initialFen
-          : activeTable.history[activePly - 1]?.fenAfter ?? activeTable.fen
+        ? effectiveOptimisticMove
+          ? effectiveOptimisticMove.fen
+          : activePly === 0
+            ? activeTable.initialFen
+            : activeTable.history[activePly - 1]?.fenAfter ?? activeTable.fen
         : INITIAL_FEN;
 
   const displayedLastMove = useMemo(() => {
@@ -247,12 +298,16 @@ export function useChessAppController() {
       return m ? { from: m.from, to: m.to } : null;
     }
     if (showingActiveTable && activeTable) {
+      if (effectiveOptimisticMove) return effectiveOptimisticMove.lastMove;
       if (activePly === 0) return null;
       const m = activeTable.history[activePly - 1];
       return m ? { from: m.from, to: m.to } : null;
     }
     return null;
-  }, [showingHistoryReplay, replayRecord, replayPly, showingActiveTable, activeTable, activePly]);
+  }, [
+    showingHistoryReplay, replayRecord, replayPly,
+    showingActiveTable, activeTable, activePly, effectiveOptimisticMove,
+  ]);
 
   const playerColor: ChessColor | null =
     showingActiveTable && activeTable
@@ -263,6 +318,29 @@ export function useChessAppController() {
           : null
       : null;
 
+  useEffect(() => {
+    const declinedBy = detectPvpDrawDeclined(prevTableRef.current, activeTable, playerColor);
+    if (declinedBy && activeTable) {
+      handleDrawDeclined({ tableId: activeTable.tableId, declinedByName: declinedBy });
+    }
+    if (activeTable && activeTable.status === 'active' && activeTable.drawOfferBy !== null) {
+      setMobileDrawer('board');
+    }
+    if (!activeTable || activeTable.status !== 'active') {
+      setDrawDeclinedNotice(null);
+    }
+    prevTableRef.current = activeTable;
+  }, [activeTable, playerColor, handleDrawDeclined]);
+
+  const drawModalState = resolveDrawModalState({
+    showingActiveTable,
+    activeTable,
+    activeRole: client.activeRole,
+    playerColor,
+    drawDeclinedNotice,
+  });
+  const drawModalBlocksBoard = doesDrawModalBlockMoves(drawModalState);
+
   const actionsLocked = !client.connected || client.actionPending || client.roomTransitioning;
 
   const canInteractBoard =
@@ -271,6 +349,7 @@ export function useChessAppController() {
       : showingActiveTable && activeTable
         ? client.activeRole === 'player' &&
           !actionsLocked &&
+          !drawModalBlocksBoard &&
           !isReviewing &&
           activeTable.status === 'active' &&
           activeTable.countdownMs <= 0 &&
@@ -293,16 +372,44 @@ export function useChessAppController() {
 
   const activeHintMove = showingHistoryReplay ? null : coachHintMove;
   const handleIdleBoardClick = useCallback(() => setBoardStartPromptOpen(true), []);
+  const handleJumpToFinalPly = useCallback(() => {
+    if (showingHistoryReplay && replayRecord) setReplayPly(replayRecord.moves.length);
+    else if (showingActiveTable) setViewPly(null);
+  }, [showingHistoryReplay, replayRecord, showingActiveTable]);
+  const endgame = useEndgameOverlay({
+    showingActiveTable, activeTable, activePly, showingHistoryReplay,
+    replayRecord, replayPly, locale, onJumpToFinalPly: handleJumpToFinalPly,
+  });
 
   const handleBoardMove = useCallback(
     (uci: string) => {
-      if (showingActiveTable && activeTable) {
-        client.sendTableAction(activeTable.tableId, { type: 'move', uci });
+      if (!showingActiveTable || !activeTable || drawModalBlocksBoard) return;
+      const preview =
+        client.mode === 'live'
+          ? computeOptimisticMovePreview(activeTable.tableId, activeTable.fen, uci)
+          : null;
+      const sent = client.sendTableAction(activeTable.tableId, { type: 'move', uci });
+      if (sent && preview) {
+        setPendingLocalMove(preview);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [showingActiveTable, activeTable?.tableId]
+    [showingActiveTable, activeTable?.tableId, activeTable?.fen, drawModalBlocksBoard, client.mode]
   );
+
+  const handleAcceptDraw = useCallback(() => {
+    if (!activeTable) return;
+    client.sendTableAction(activeTable.tableId, { type: 'accept_draw' });
+  }, [activeTable, client]);
+
+  const handleDeclineDraw = useCallback(() => {
+    if (!activeTable) return;
+    client.sendTableAction(activeTable.tableId, { type: 'decline_draw' });
+  }, [activeTable, client]);
+
+  const handleDismissDrawNotice = useCallback(() => {
+    setDrawDeclinedNotice(null);
+  }, []);
 
   const handleTriggerCoachHint = () => {
     if (!showingActiveTable || !activeTable || !canInteractBoard) return;
@@ -345,18 +452,13 @@ export function useChessAppController() {
     if (showingHistoryReplay && replayRecord) {
       return getProps(color === 'w' ? replayRecord.white : replayRecord.black, null);
     }
-    if (showingActiveTable && activeTable) {
-      return getProps(activeTable.seats[color], {
-        baseMs: color === 'w' ? activeTable.clocks.whiteMs : activeTable.clocks.blackMs,
-        lastTickAtMs: activeTable.clocks.lastTickAtMs,
-        running:
-          activeTable.status === 'active' &&
-          activeTable.countdownMs <= 0 &&
-          activeTable.turn === color,
-        unlimited: activeTable.timeControl.initialMs === 0,
-      });
-    }
-    return null;
+    if (!showingActiveTable || !activeTable) return null;
+    return getProps(activeTable.seats[color], {
+      baseMs: color === 'w' ? activeTable.clocks.whiteMs : activeTable.clocks.blackMs,
+      lastTickAtMs: activeTable.clocks.lastTickAtMs,
+      running: activeTable.status === 'active' && activeTable.countdownMs <= 0 && activeTable.turn === color,
+      unlimited: activeTable.timeControl.initialMs === 0,
+    });
   };
 
   const topHudData = buildHud(topColor);
@@ -385,6 +487,8 @@ export function useChessAppController() {
     boardPlayerColor, threatSquares, activeHintMove, handleIdleBoardClick, handleBoardMove,
     handleTriggerCoachHint, showSettlementModal, isBoardScreen, inMatchOrReplay,
     topHudData, bottomHudData, mySettlement, incomingDrawOfferAlert,
+    drawModalState, handleAcceptDraw, handleDeclineDraw, handleDismissDrawNotice,
+    ...endgame,
     mobilePanelLabel: showingActiveTable || showingHistoryReplay ? t.common.moves : t.common.lobby,
     mobilePanelBadgeCount: showingActiveTable || showingHistoryReplay ? 0 : client.lobby.challenges.length,
   };

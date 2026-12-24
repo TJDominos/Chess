@@ -197,7 +197,7 @@ export function mountChessBoardRuntime(
     }
 
     const now = performance.now();
-    if (now - lastHoverTime < 50) return;
+    if (now - lastHoverTime < 20) return;
     lastHoverTime = now;
 
     const sq = pickSmartSquare(e);

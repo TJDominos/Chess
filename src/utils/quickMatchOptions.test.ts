@@ -8,16 +8,25 @@ import {
   stepIndexToOpponent,
 } from './quickMatchOptions';
 
-test('opponent slider step index maps bidirectionally and clamps out-of-range values', () => {
-  assert.equal(opponentToStepIndex('novice'), 0);
-  assert.equal(opponentToStepIndex('club'), 1);
-  assert.equal(opponentToStepIndex('tactician'), 2);
+test('opponent slider step index maps bidirectionally across Lv.0-Lv.4 and legacy aliases', () => {
+  assert.equal(opponentToStepIndex('lv0_spark'), 0);
+  assert.equal(opponentToStepIndex('lv1_sentinel'), 1);
+  assert.equal(opponentToStepIndex('lv2_valkyrie'), 2);
+  assert.equal(opponentToStepIndex('lv3_endgame'), 3);
+  assert.equal(opponentToStepIndex('lv4_obsidian'), 4);
 
-  assert.equal(stepIndexToOpponent(0), 'novice');
-  assert.equal(stepIndexToOpponent(1), 'club');
-  assert.equal(stepIndexToOpponent(2), 'tactician');
-  assert.equal(stepIndexToOpponent(-5), 'novice');
-  assert.equal(stepIndexToOpponent(99), 'tactician');
+  // Backward-compatible legacy Bot IDs map cleanly onto their canonical Level steps
+  assert.equal(opponentToStepIndex('novice'), 0);
+  assert.equal(opponentToStepIndex('club'), 2);
+  assert.equal(opponentToStepIndex('tactician'), 4);
+
+  assert.equal(stepIndexToOpponent(0), 'lv0_spark');
+  assert.equal(stepIndexToOpponent(1), 'lv1_sentinel');
+  assert.equal(stepIndexToOpponent(2), 'lv2_valkyrie');
+  assert.equal(stepIndexToOpponent(3), 'lv3_endgame');
+  assert.equal(stepIndexToOpponent(4), 'lv4_obsidian');
+  assert.equal(stepIndexToOpponent(-5), 'lv0_spark');
+  assert.equal(stepIndexToOpponent(99), 'lv4_obsidian');
 });
 
 test('side and clock segmented option indices map accurately', () => {

@@ -53,6 +53,10 @@ export interface ChessMaterialBundle {
   checkRingMaterial: THREE.MeshStandardMaterial;
   lessonTargetMaterial: THREE.MeshStandardMaterial;
   hintArrowMaterial: THREE.MeshStandardMaterial;
+  checkmateArrowMaterial: THREE.MeshStandardMaterial;
+  cutoffArrowMaterial: THREE.MeshStandardMaterial;
+  stalemateRingMaterial: THREE.MeshStandardMaterial;
+  sealedSquareMaterial: THREE.MeshBasicMaterial;
   hoverHighlightMaterial: THREE.MeshBasicMaterial;
   dispose: () => void;
 }
@@ -314,6 +318,46 @@ export function createChessMaterials(maxAnisotropy: number): ChessMaterialBundle
     opacity: 0.94,
   });
 
+  const checkmateArrowMaterial = new THREE.MeshStandardMaterial({
+    color: 0xc81e1e,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 0.42,
+    roughness: 0.24,
+    metalness: 0.14,
+    transparent: true,
+    opacity: 0.96,
+  });
+
+  const cutoffArrowMaterial = new THREE.MeshStandardMaterial({
+    color: 0xea8a1e,
+    emissive: 0x9a4d09,
+    emissiveIntensity: 0.62,
+    roughness: 0.24,
+    metalness: 0.28,
+    transparent: true,
+    opacity: 0.9,
+  });
+
+  const stalemateRingMaterial = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xb45309,
+    emissiveIntensity: 0.75,
+    roughness: 0.24,
+    metalness: 0.2,
+    transparent: true,
+    opacity: 0.95,
+  });
+
+  const sealedSquareMaterial = new THREE.MeshBasicMaterial({
+    color: 0xe11d48,
+    transparent: true,
+    opacity: 0.26,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
   return {
     boardTopTexture,
     frameWoodTexture,
@@ -354,6 +398,10 @@ export function createChessMaterials(maxAnisotropy: number): ChessMaterialBundle
     checkRingMaterial,
     lessonTargetMaterial,
     hintArrowMaterial,
+    checkmateArrowMaterial,
+    cutoffArrowMaterial,
+    stalemateRingMaterial,
+    sealedSquareMaterial,
     hoverHighlightMaterial,
     dispose: () => {
       boardTopTexture.dispose();
@@ -396,6 +444,10 @@ export function createChessMaterials(maxAnisotropy: number): ChessMaterialBundle
       checkRingMaterial.dispose();
       lessonTargetMaterial.dispose();
       hintArrowMaterial.dispose();
+      checkmateArrowMaterial.dispose();
+      cutoffArrowMaterial.dispose();
+      stalemateRingMaterial.dispose();
+      sealedSquareMaterial.dispose();
       hoverHighlightMaterial.dispose();
     },
   };

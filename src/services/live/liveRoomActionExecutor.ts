@@ -13,6 +13,7 @@ export interface LiveActionExecutorContext {
   getState: () => ChessBackendState;
   patchState: (partial: Partial<ChessBackendState>) => void;
   onNotice?: (message: string) => void;
+  onDrawDeclined?: (info: { tableId: string; declinedByName: string }) => void;
 }
 
 export async function executeGuardedRoomAction(
@@ -41,6 +42,16 @@ export async function executeGuardedRoomAction(
       ctx.onNotice?.(
         'Action outcome unresolved on host — check the latest board before acting again.'
       );
+      return;
+    }
+
+    if (receipt.code === 'BOT_DECLINED_DRAW') {
+      const myId = ctx.getState().playerId;
+      const oppName =
+        tableBefore.seats.w.playerId === myId
+          ? tableBefore.seats.b.displayName
+          : tableBefore.seats.w.displayName;
+      ctx.onDrawDeclined?.({ tableId: tableBefore.tableId, declinedByName: oppName });
       return;
     }
 

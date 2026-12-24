@@ -1,7 +1,7 @@
 import { TIME_CONTROLS, type ChessColor } from '../../src/shared/types.ts';
 import type { AuthoritativeChessState, RandseedTickContext } from './types.ts';
 
-export const BOT_THINK_DELAY_SEC = 0.45;
+export const BOT_THINK_DELAY_SEC = 0.2;
 
 export function isValidServerTimeMs(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;

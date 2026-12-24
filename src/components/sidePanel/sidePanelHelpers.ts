@@ -10,6 +10,7 @@ import type {
   TimeControlId,
 } from '../../shared/types';
 import type { Locale, TranslationDict } from '../../i18n/translations';
+import type { EndgameExplanation } from '../../shared/endgameExplanation';
 import type { ModalMode } from '../ChallengeModal';
 
 export type NavSection = 'play' | 'ranks' | 'history';
@@ -53,6 +54,9 @@ export interface BoardSidePanelProps {
   replayPly?: number;
   onSetReplayPly?: (ply: number) => void;
   onExitReplay?: () => void;
+  endgameExplanation?: EndgameExplanation | null;
+  showEndgameLines?: boolean;
+  onToggleEndgameLines?: () => void;
 }
 
 export const MOVE_ROW_PITCH_PX = 28; // h-6.5 (26px) row + 2px gap

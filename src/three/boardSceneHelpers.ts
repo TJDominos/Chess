@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { EndgameBoardOverlay } from '../shared/endgameGeometry';
 import type { ChessColor } from '../shared/types';
 import type { PieceTypeKey } from './chessPieces3D';
 
@@ -70,6 +71,7 @@ export interface ScenePropsSnapshot {
   threatSquares: string[];
   lessonTargets: string[];
   hintMove: { from: string; to: string } | null;
+  endgameOverlay: EndgameBoardOverlay | null;
   idlePromptMode: boolean;
   selectedSquare: string | null;
   legalTargets: Array<{ to: string; isCapture: boolean }>;
@@ -146,7 +148,8 @@ export function buildHintArrow3D(
   fromSq: string,
   toSq: string,
   hintMaterial: THREE.Material,
-  outGeos: THREE.BufferGeometry[]
+  outGeos: THREE.BufferGeometry[],
+  arrowY = 0.17
 ): THREE.Group {
   const fromPos = squareToWorld(fromSq);
   const toPos = squareToWorld(toSq);
@@ -170,7 +173,7 @@ export function buildHintArrow3D(
   head.position.set(0, 0, shaftLen + 0.16);
   arrowGroup.add(head);
 
-  arrowGroup.position.set(fromPos.x, 0.17, fromPos.z);
+  arrowGroup.position.set(fromPos.x, arrowY, fromPos.z);
   arrowGroup.rotation.y = Math.atan2(dir.x, dir.z);
   return arrowGroup;
 }

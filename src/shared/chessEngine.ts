@@ -1,7 +1,11 @@
 import { Chess, type Move, type PieceSymbol, type Square } from 'chess.js';
 import type { ChessColor, GameStatus, RoomTableSnapshot } from './types';
 
-export { chooseBotMoveUci, chooseBotMoveUciAsync } from './chessBotAi';
+export {
+  chooseBotMoveUci,
+  chooseBotMoveUciAsync,
+  evaluateBotDrawDecision,
+} from './chessBotAi';
 
 export const INITIAL_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 

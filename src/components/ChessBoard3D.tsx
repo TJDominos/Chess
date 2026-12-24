@@ -6,6 +6,11 @@ import {
   mountChessBoardRuntime,
   type ChessBoardRuntimeHandle,
 } from '../three/boardRuntimeController';
+import {
+  getCastlingRookShortcuts,
+  resolveSelectedMoveTarget,
+} from '../shared/chessInteractionHelpers';
+import type { EndgameBoardOverlay } from '../shared/endgameGeometry';
 import { ChessPieceSvg } from './ChessPieceSvg';
 import { ChessBoard } from './ChessBoard';
 
@@ -19,6 +24,7 @@ interface ChessBoard3DProps {
   threatSquares?: string[];
   lessonTargets?: string[];
   hintMove?: { from: string; to: string } | null;
+  endgameOverlay?: EndgameBoardOverlay | null;
   idlePromptMode?: boolean;
   onIdleBoardClick?: () => void;
   countdownMs?: number;
@@ -40,6 +46,7 @@ const ChessBoard3DInner: React.FC<ChessBoard3DProps> = ({
   threatSquares = EMPTY_SQUARES,
   lessonTargets = EMPTY_SQUARES,
   hintMove = null,
+  endgameOverlay = null,
   idlePromptMode = false,
   onIdleBoardClick,
   countdownMs = 0,
@@ -85,14 +92,20 @@ const ChessBoard3DInner: React.FC<ChessBoard3DProps> = ({
     }
   }, [chess, selectedSquare, effectiveCanInteract, idlePromptMode]);
 
-  const legalTargets = useMemo(
-    () =>
-      legalMovesForSelected.map((m) => ({
-        to: m.to,
-        isCapture: Boolean(m.captured || m.flags.includes('e')),
-      })),
-    [legalMovesForSelected]
-  );
+  const legalTargets = useMemo(() => {
+    const targets: Array<{ to: string; isCapture: boolean }> = legalMovesForSelected.map((m) => ({
+      to: m.to,
+      isCapture: Boolean(m.captured || m.flags.includes('e')),
+    }));
+    const seen = new Set<string>(targets.map((t) => t.to));
+    for (const shortcut of getCastlingRookShortcuts(legalMovesForSelected)) {
+      if (!seen.has(shortcut.rookSquare)) {
+        targets.push({ to: shortcut.rookSquare, isCapture: true });
+        seen.add(shortcut.rookSquare);
+      }
+    }
+    return targets;
+  }, [legalMovesForSelected]);
 
   const checkedKingSquare = useMemo(() => {
     if (!chess.inCheck()) return null;
@@ -128,17 +141,16 @@ const ChessBoard3DInner: React.FC<ChessBoard3DProps> = ({
         return;
       }
 
-      const matching = legalMovesForSelected.filter((m) => m.to === sq);
-      if (matching.length > 0) {
-        const isPromo = matching.some((m) => Boolean(m.promotion));
-        if (isPromo) {
+      const resolved = resolveSelectedMoveTarget(selectedSquare, sq, legalMovesForSelected);
+      if (resolved) {
+        if (resolved.kind === 'promotion') {
           setPendingPromotion({
-            from: selectedSquare,
-            to: sq,
+            from: resolved.from,
+            to: resolved.to,
             color: chess.turn() as ChessColor,
           });
         } else {
-          onMove(`${selectedSquare}${sq}`);
+          onMove(resolved.uci);
           setSelectedSquare(null);
         }
         return;
@@ -165,6 +177,7 @@ const ChessBoard3DInner: React.FC<ChessBoard3DProps> = ({
     threatSquares,
     lessonTargets,
     hintMove,
+    endgameOverlay,
     idlePromptMode,
     selectedSquare,
     legalTargets,
@@ -183,6 +196,7 @@ const ChessBoard3DInner: React.FC<ChessBoard3DProps> = ({
     threatSquares,
     lessonTargets,
     hintMove,
+    endgameOverlay,
     idlePromptMode,
     selectedSquare,
     legalTargets,
@@ -220,6 +234,9 @@ const ChessBoard3DInner: React.FC<ChessBoard3DProps> = ({
 
   const threatKey = threatSquares.join(',');
   const lessonKey = lessonTargets.join(',');
+  const endgameOverlayKey = endgameOverlay
+    ? `${endgameOverlay.kingKind ?? ''}:${endgameOverlay.kingSquare ?? ''}:${endgameOverlay.sealedSquares.join(',')}:${endgameOverlay.arrows.map((a) => `${a.from}-${a.to}-${a.kind}`).join(',')}`
+    : '';
 
   useEffect(() => {
     runtimeRef.current?.syncOverlays();
@@ -232,6 +249,7 @@ const ChessBoard3DInner: React.FC<ChessBoard3DProps> = ({
     checkedKingSquare,
     hintMove?.from,
     hintMove?.to,
+    endgameOverlayKey,
     lastMove?.from,
     lastMove?.to,
   ]);
@@ -258,6 +276,7 @@ const ChessBoard3DInner: React.FC<ChessBoard3DProps> = ({
         threatSquares={threatSquares}
         lessonTargets={lessonTargets}
         hintMove={hintMove}
+        endgameOverlay={endgameOverlay}
         promoteLabel={promoteLabel}
         cancelLabel={cancelLabel}
         onMove={onMove}

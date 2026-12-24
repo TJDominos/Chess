@@ -7,10 +7,12 @@ import {
   Flag,
   Handshake,
   RotateCcw,
+  Route,
 } from 'lucide-react';
 import type { ChessActionPayload, ChessColor, RoomTableSnapshot } from '../../shared/types';
 import { formatTimeControlHuman, type TranslationDict } from '../../i18n/translations';
 import { buildPgn } from '../../shared/chessEngine';
+import type { EndgameExplanation } from '../../shared/endgameExplanation';
 import { BeginnerAssistBar } from './SidePanelChrome';
 import { MoveHistoryScrubber } from './MoveHistoryScrubber';
 import { copyTextToClipboard, getLocalizedMatchStatus } from './sidePanelHelpers';
@@ -35,6 +37,9 @@ interface ActiveMatchSidePanelProps {
   onAction: (tableId: string, action: ChessActionPayload) => void;
   onReturnToPlay?: () => void;
   onToast: (message: string) => void;
+  endgameExplanation?: EndgameExplanation | null;
+  showEndgameLines?: boolean;
+  onToggleEndgameLines?: () => void;
 }
 
 export const ActiveMatchSidePanel: React.FC<ActiveMatchSidePanelProps> = ({
@@ -57,6 +62,9 @@ export const ActiveMatchSidePanel: React.FC<ActiveMatchSidePanelProps> = ({
   onAction,
   onReturnToPlay,
   onToast,
+  endgameExplanation = null,
+  showEndgameLines = true,
+  onToggleEndgameLines,
 }) => {
   const [confirmResign, setConfirmResign] = useState(false);
   const [movePage, setMovePage] = useState(0);
@@ -99,12 +107,8 @@ export const ActiveMatchSidePanel: React.FC<ActiveMatchSidePanelProps> = ({
     safeMovePage * movesPerPage + movesPerPage
   );
 
-  const incomingDrawOffer =
-    activeRole === 'player' &&
-    activeTable.status === 'active' &&
-    playerColor !== null &&
-    activeTable.drawOfferBy !== null &&
-    activeTable.drawOfferBy !== playerColor;
+  const hasPendingDrawOffer =
+    activeTable.status === 'active' && activeTable.drawOfferBy !== null;
 
   const mySettlement =
     activeTable.ratingSettlement?.find((s) => s.playerId === playerId) ?? null;
@@ -197,31 +201,6 @@ export const ActiveMatchSidePanel: React.FC<ActiveMatchSidePanelProps> = ({
       </div>
 
       {/* Context Banners */}
-      {incomingDrawOffer && (
-        <div className="shrink-0 rounded-lg bg-[#FAF9F6] border border-[#E4E0D8] p-2.5 flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-[#1F1D1A]">
-            {t.match.opponentOfferedDraw}
-          </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={actionsDisabled}
-              onClick={() => onAction(activeTable.tableId, { type: 'accept_draw' })}
-              className="px-2.5 py-1 text-xs font-semibold text-white bg-[#3B7A57] rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {t.common.accept}
-            </button>
-            <button
-              type="button"
-              disabled={actionsDisabled}
-              onClick={() => onAction(activeTable.tableId, { type: 'decline_draw' })}
-              className="px-2.5 py-1 text-xs font-medium text-[#3F3B35] bg-white border border-[#E4E0D8] rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {t.common.decline}
-            </button>
-          </div>
-        </div>
-      )}
 
       {isReviewing && (
         <div className="shrink-0 rounded-lg bg-[#FEFCE8] border border-[#FDE68A] px-3 py-1.5 flex items-center justify-between gap-2">
@@ -239,25 +218,62 @@ export const ActiveMatchSidePanel: React.FC<ActiveMatchSidePanelProps> = ({
       )}
 
       {activeTable.status !== 'active' && (
-        <div className="shrink-0 rounded-lg bg-[#FAF9F6] border border-[#E4E0D8] p-2.5 flex flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#1F1D1A]">{t.match.matchComplete}</span>
-            {activeRole === 'player' && (
-              <button
-                type="button"
-                disabled={actionsDisabled || activeTable.rematchVotes.includes(playerId)}
-                onClick={() => onAction(activeTable.tableId, { type: 'rematch' })}
-                className="px-2.5 py-1 text-xs font-semibold text-white bg-[#3B7A57] hover:bg-[#2E6346] rounded-md flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>
-                  {activeTable.rematchVotes.includes(playerId)
-                    ? t.common.waiting
-                    : t.common.rematch}
+        <div
+          className={`shrink-0 rounded-lg border p-2.5 flex flex-col gap-1.5 ${
+            activeTable.status === 'checkmate'
+              ? 'bg-[#FDF3F2] border-[#E7C2BC]'
+              : activeTable.status === 'stalemate'
+                ? 'bg-[#FEF9EC] border-[#E8D29B]'
+                : 'bg-[#FAF9F6] border-[#E4E0D8]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-xs font-bold text-[#1F1D1A] truncate">
+                {endgameExplanation?.title || t.match.matchComplete}
+              </span>
+              {endgameExplanation?.finalMoveBadge && (
+                <span className="text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded bg-white/85 border border-[#DDD4C5] text-[#1F1A17] shrink-0">
+                  {endgameExplanation.finalMoveBadge}
                 </span>
-              </button>
-            )}
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {endgameExplanation?.hasVisualLines && onToggleEndgameLines && (
+                <button
+                  type="button"
+                  aria-pressed={showEndgameLines && !isReviewing}
+                  onClick={onToggleEndgameLines}
+                  className={`px-2 py-1 rounded-md border text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                    showEndgameLines && !isReviewing
+                      ? 'bg-[#6D271C] border-[#6D271C] text-[#FBF4E4]'
+                      : 'bg-white border-[#D8CEBD] text-[#3F3B35] hover:bg-[#F4F2EE]'
+                  }`}
+                >
+                  <Route className="w-3 h-3 shrink-0" />
+                  <span>{t.match.endgameLines}</span>
+                </button>
+              )}
+              {activeRole === 'player' && (
+                <button
+                  type="button"
+                  disabled={actionsDisabled || activeTable.rematchVotes.includes(playerId)}
+                  onClick={() => onAction(activeTable.tableId, { type: 'rematch' })}
+                  className="px-2 py-1 text-[11px] font-semibold text-white bg-[#3B7A57] hover:bg-[#2E6346] rounded-md flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>
+                    {activeTable.rematchVotes.includes(playerId)
+                      ? t.common.waiting
+                      : t.common.rematch}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
+          {endgameExplanation?.summary && (
+            <p className="text-[11px] text-[#332B24] leading-snug">{endgameExplanation.summary}</p>
+          )}
           {mySettlement && (
             <div className="text-[11px] text-[#3F3B35] tabular-nums flex flex-wrap items-center gap-x-1.5">
               <span className="font-semibold text-[#1F1D1A]">
@@ -310,7 +326,7 @@ export const ActiveMatchSidePanel: React.FC<ActiveMatchSidePanelProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={actionsDisabled}
+              disabled={actionsDisabled || hasPendingDrawOffer}
               onClick={() => onAction(activeTable.tableId, { type: 'offer_draw' })}
               className="flex-1 h-9 px-3 text-xs font-semibold text-[#1F1A17] bg-[#FDFBF7] hover:bg-white border border-[#D8CEBD] rounded-lg flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >

@@ -276,6 +276,7 @@ export class LiveChessBackendClient implements IChessBackendClient {
       getState: () => this.state,
       patchState: (partial: Partial<ChessBackendState>) => this.patchState(partial),
       onNotice: this.callbacks.onNotice,
+      onDrawDeclined: this.callbacks.onDrawDeclined,
     };
 
     if (action.type === 'rematch') {

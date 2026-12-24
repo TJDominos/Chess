@@ -212,7 +212,10 @@ export function formatArchiveHistoryError(error: unknown): string {
 export function formatActionRejectionNotice(code?: string): string | null {
   const normalized = code ?? 'INVALID_ACTION';
   if (normalized === 'BOT_DECLINED_DRAW') {
-    return 'Bot declined the draw offer.';
+    return null;
+  }
+  if (normalized === 'DRAW_OFFER_PENDING') {
+    return 'Please respond to the pending draw offer first.';
   }
   if (normalized === 'ACTION_PRECONDITION_FAILED') {
     return 'Board state changed — please confirm your action on the latest position.';

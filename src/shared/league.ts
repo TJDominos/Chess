@@ -160,12 +160,14 @@ export function calculatePlayerSettlement(input: SettlementInput): {
     const expected = calculateExpectedScore(profile.elo, opponentElo);
     let rawDelta = Math.round(effectiveK * (score - expected));
 
-    // Cap upward Elo progression from bot-only matches at BOT_ELO_GAIN_CAP (1600)
+    // Cap upward Elo progression from bot-only matches at max(BOT_ELO_GAIN_CAP, opponentElo + 50)
+    // so higher-level & custom owner-registered bots reward Elo proportional to their tier.
     if (isBotOpponent && rawDelta > 0) {
-      if (profile.elo >= BOT_ELO_GAIN_CAP) {
+      const effectiveBotCap = Math.max(BOT_ELO_GAIN_CAP, opponentElo + 50);
+      if (profile.elo >= effectiveBotCap) {
         rawDelta = 0;
-      } else if (profile.elo + rawDelta > BOT_ELO_GAIN_CAP) {
-        rawDelta = BOT_ELO_GAIN_CAP - profile.elo;
+      } else if (profile.elo + rawDelta > effectiveBotCap) {
+        rawDelta = effectiveBotCap - profile.elo;
       }
     }
 
@@ -218,4 +220,50 @@ export function calculatePlayerSettlement(input: SettlementInput): {
   };
 
   return { nextProfile, summary };
+}
+
+export interface MatchEloStakesPreview {
+  winDelta: number;
+  drawDelta: number;
+  lossDelta: number;
+}
+
+/**
+ * Pure preview of FIDE Elo gain/loss for Win, Draw, and Loss against an opponent rating.
+ * Uses the exact same `calculatePlayerSettlement` engine so UI previews never drift from settlement.
+ */
+export function previewMatchEloStakes(
+  profile: PlayerProfile,
+  opponentElo: number,
+  isBotOpponent = true
+): MatchEloStakesPreview {
+  const win = calculatePlayerSettlement({
+    profile,
+    color: 'w',
+    opponentElo,
+    score: 1,
+    isBotOpponent,
+    rated: true,
+  });
+  const draw = calculatePlayerSettlement({
+    profile,
+    color: 'w',
+    opponentElo,
+    score: 0.5,
+    isBotOpponent,
+    rated: true,
+  });
+  const loss = calculatePlayerSettlement({
+    profile,
+    color: 'w',
+    opponentElo,
+    score: 0,
+    isBotOpponent,
+    rated: true,
+  });
+  return {
+    winDelta: win.summary.eloDelta,
+    drawDelta: draw.summary.eloDelta,
+    lossDelta: loss.summary.eloDelta,
+  };
 }

@@ -11,6 +11,7 @@ import {
   type GameStatus,
   type MatchHistoryRecord,
   type MoveRecord,
+  type RatingDeltaSummary,
   type RoomMode,
   type TableSeat,
   type TimeControlId,
@@ -89,6 +90,52 @@ function parseMovesFromJson(raw: JsonValue | undefined): MoveRecord[] {
   return moves;
 }
 
+function parseSettlementFromJson(raw: JsonValue | undefined): RatingDeltaSummary[] {
+  if (!Array.isArray(raw)) return [];
+  const items: RatingDeltaSummary[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry) || typeof entry.playerId !== 'string' || !entry.playerId) continue;
+    const eloBefore =
+      typeof entry.eloBefore === 'number' && Number.isFinite(entry.eloBefore)
+        ? Math.trunc(entry.eloBefore)
+        : DEFAULT_STARTING_ELO;
+    const eloAfter =
+      typeof entry.eloAfter === 'number' && Number.isFinite(entry.eloAfter)
+        ? Math.trunc(entry.eloAfter)
+        : eloBefore;
+    const eloDelta =
+      typeof entry.eloDelta === 'number' && Number.isFinite(entry.eloDelta)
+        ? Math.trunc(entry.eloDelta)
+        : eloAfter - eloBefore;
+    const tierAfter = getLeagueTierInfo(eloAfter);
+    const levelBefore =
+      typeof entry.levelBefore === 'number' && Number.isFinite(entry.levelBefore)
+        ? Math.trunc(entry.levelBefore)
+        : getLeagueTierInfo(eloBefore).level;
+    const levelAfter =
+      typeof entry.levelAfter === 'number' && Number.isFinite(entry.levelAfter)
+        ? Math.trunc(entry.levelAfter)
+        : tierAfter.level;
+    items.push({
+      playerId: entry.playerId,
+      color: entry.color === 'b' ? 'b' : 'w',
+      eloBefore,
+      eloAfter,
+      eloDelta,
+      seasonPointsDelta:
+        typeof entry.seasonPointsDelta === 'number' ? Math.trunc(entry.seasonPointsDelta) : 0,
+      upsetBonus: typeof entry.upsetBonus === 'number' ? Math.trunc(entry.upsetBonus) : 0,
+      streakBonus: typeof entry.streakBonus === 'number' ? Math.trunc(entry.streakBonus) : 0,
+      levelBefore,
+      levelAfter,
+      promoted: entry.promoted === true || levelAfter > levelBefore,
+      titleAfter: typeof entry.titleAfter === 'string' ? entry.titleAfter : tierAfter.title,
+      winRateAfter: typeof entry.winRateAfter === 'number' ? entry.winRateAfter : 0,
+    });
+  }
+  return items;
+}
+
 const VALID_GAME_STATUSES = new Set<GameStatus>([
   'active',
   'checkmate',
@@ -141,25 +188,45 @@ export function mapArchiveHistoryToRecords(
         ? Math.max(0, Math.trunc(extra.plyCount))
         : 0;
 
-    const mode: RoomMode = entry.playerCount >= 2 ? 'pvp' : 'bot';
-    const whiteSeat = makeFallbackSeat(
-      whiteId,
-      whiteId === selfId ? 'You' : `Player ${whiteId.slice(-4).toUpperCase()}`,
-      whiteId.startsWith('bot-') ? 'bot' : 'human'
-    );
-    const blackSeat = makeFallbackSeat(
-      blackId,
-      blackId === selfId ? 'You' : mode === 'bot' ? 'Chess Bot' : `Player ${blackId.slice(-4).toUpperCase()}`,
-      blackId.startsWith('bot-') || mode === 'bot' ? 'bot' : 'human'
-    );
+    const mode: RoomMode =
+      extra.mode === 'pvp' || extra.mode === 'bot'
+        ? extra.mode
+        : entry.playerCount >= 2
+          ? 'pvp'
+          : 'bot';
+    const rated = typeof extra.rated === 'boolean' ? extra.rated : true;
+    const timeControlId: TimeControlId =
+      typeof extra.timeControlId === 'string' && extra.timeControlId in TIME_CONTROLS
+        ? (extra.timeControlId as TimeControlId)
+        : '5+0';
+    const extraSeats = isRecord(extra.seats) ? extra.seats : null;
+    const whiteFallbackLabel =
+      whiteId === selfId ? 'You' : `Player ${whiteId.slice(-4).toUpperCase()}`;
+    const blackFallbackLabel =
+      blackId === selfId
+        ? 'You'
+        : mode === 'bot'
+          ? 'Chess Bot'
+          : `Player ${blackId.slice(-4).toUpperCase()}`;
+    const whiteSeat = extraSeats
+      ? parseSeatFromJson(extraSeats.w, whiteId, whiteFallbackLabel)
+      : makeFallbackSeat(whiteId, whiteFallbackLabel, whiteId.startsWith('bot-') ? 'bot' : 'human');
+    const blackSeat = extraSeats
+      ? parseSeatFromJson(extraSeats.b, blackId, blackFallbackLabel)
+      : makeFallbackSeat(
+          blackId,
+          blackFallbackLabel,
+          blackId.startsWith('bot-') || mode === 'bot' ? 'bot' : 'human'
+        );
+    const settlement = parseSettlementFromJson(extra.settlement);
 
     return {
       tableId: entry.matchId,
       roomDoId: entry.matchId,
       playedAt: entry.endTime || entry.startTime || Date.now(),
       mode,
-      rated: true,
-      timeControlId: '5+0',
+      rated,
+      timeControlId,
       status,
       winner,
       white: whiteSeat,
@@ -168,7 +235,7 @@ export function mapArchiveHistoryToRecords(
       initialFen: INITIAL_FEN,
       finalFen: INITIAL_FEN,
       moves: [],
-      settlement: [],
+      settlement,
     };
   });
 }
@@ -199,6 +266,7 @@ export function hydrateHistoryRecordFromReplay(
   }
 
   const moves = parseMovesFromJson(finalState.history);
+  const replaySettlement = parseSettlementFromJson(finalState.ratingSettlement);
   const seats = isRecord(finalState.seats) ? finalState.seats : {};
   const timeControlId: TimeControlId =
     typeof finalState.timeControlId === 'string' && finalState.timeControlId in TIME_CONTROLS
@@ -228,5 +296,6 @@ export function hydrateHistoryRecordFromReplay(
           : base.finalFen,
     plyCount: moves.length > 0 ? moves.length : base.plyCount,
     moves,
+    settlement: replaySettlement.length > 0 ? replaySettlement : base.settlement,
   };
 }

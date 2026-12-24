@@ -2,6 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import type { ChessColor } from '../shared/types';
 import { getLegalMovesForSquare } from '../shared/chessEngine';
+import {
+  getCastlingRookShortcuts,
+  resolveSelectedMoveTarget,
+} from '../shared/chessInteractionHelpers';
+import type { EndgameBoardOverlay } from '../shared/endgameGeometry';
 import { ChessPieceSvg } from './ChessPieceSvg';
 
 interface ChessBoardProps {
@@ -14,6 +19,7 @@ interface ChessBoardProps {
   threatSquares?: string[];
   lessonTargets?: string[];
   hintMove?: { from: string; to: string } | null;
+  endgameOverlay?: EndgameBoardOverlay | null;
   promoteLabel?: string;
   cancelLabel?: string;
   onMove: (uci: string) => void;
@@ -46,6 +52,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   threatSquares = [],
   lessonTargets = [],
   hintMove = null,
+  endgameOverlay = null,
   promoteLabel = 'Promote Pawn',
   cancelLabel = 'Cancel',
   onMove,
@@ -95,11 +102,20 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         isPromotion: Boolean(m.promotion),
       });
     }
+    for (const shortcut of getCastlingRookShortcuts(legalMovesFromSelected)) {
+      if (!map.has(shortcut.rookSquare)) {
+        map.set(shortcut.rookSquare, { isCapture: true, isPromotion: false });
+      }
+    }
     return map;
   }, [legalMovesFromSelected]);
 
   const threatSet = useMemo(() => new Set(threatSquares), [threatSquares]);
   const lessonTargetSet = useMemo(() => new Set(lessonTargets), [lessonTargets]);
+  const sealedSquareSet = useMemo(
+    () => new Set(endgameOverlay?.sealedSquares ?? []),
+    [endgameOverlay]
+  );
 
   const hintArrow = useMemo(() => {
     if (!hintMove) return null;
@@ -119,21 +135,51 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     };
   }, [hintMove, orientation]);
 
+  const endgameArrows = useMemo(() => {
+    if (!endgameOverlay || endgameOverlay.arrows.length === 0) return [];
+    return endgameOverlay.arrows
+      .map((arrow) => {
+        const start = squareToBoardCoords(arrow.from, orientation);
+        const end = squareToBoardCoords(arrow.to, orientation);
+        if (!start || !end) return null;
+        const dx = end.x - start.x;
+        const dy = end.y - start.y;
+        const len = Math.hypot(dx, dy);
+        if (len < 1) return null;
+        const shorten = 24;
+        return {
+          key: `${arrow.from}-${arrow.to}-${arrow.kind}`,
+          kind: arrow.kind,
+          x1: start.x,
+          y1: start.y,
+          x2: end.x - (dx / len) * shorten,
+          y2: end.y - (dy / len) * shorten,
+        };
+      })
+      .filter((a): a is NonNullable<typeof a> => a !== null);
+  }, [endgameOverlay, orientation]);
+
   const rows = orientation === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
   const cols = orientation === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
 
   const handleSquareClick = (sq: Square) => {
     if (!canInteract) return;
 
-    if (selectedSquare && targetSquaresMap.has(sq)) {
-      const targetInfo = targetSquaresMap.get(sq)!;
-      if (targetInfo.isPromotion) {
-        setPendingPromotion({ from: selectedSquare, to: sq, color: parsed.turn });
-      } else {
-        onMove(`${selectedSquare}${sq}`);
-        setSelectedSquare(null);
+    if (selectedSquare) {
+      const resolved = resolveSelectedMoveTarget(selectedSquare, sq, legalMovesFromSelected);
+      if (resolved) {
+        if (resolved.kind === 'promotion') {
+          setPendingPromotion({
+            from: resolved.from as Square,
+            to: resolved.to as Square,
+            color: parsed.turn,
+          });
+        } else {
+          onMove(resolved.uci);
+          setSelectedSquare(null);
+        }
+        return;
       }
-      return;
     }
 
     const r = 8 - Number(sq[1]);
@@ -157,15 +203,19 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     if (!fromSq || fromSq === targetSq) return;
 
     const moves = getLegalMovesForSquare(fen, fromSq);
-    const matching = moves.filter((m) => m.to === targetSq);
-    if (matching.length === 0) {
+    const resolved = resolveSelectedMoveTarget(fromSq, targetSq, moves);
+    if (!resolved) {
       setSelectedSquare(null);
       return;
     }
-    if (matching.some((m) => m.promotion)) {
-      setPendingPromotion({ from: fromSq, to: targetSq, color: parsed.turn });
+    if (resolved.kind === 'promotion') {
+      setPendingPromotion({
+        from: resolved.from as Square,
+        to: resolved.to as Square,
+        color: parsed.turn,
+      });
     } else {
-      onMove(`${fromSq}${targetSq}`);
+      onMove(resolved.uci);
       setSelectedSquare(null);
     }
   };
@@ -189,6 +239,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             const isLast = lastMove?.from === sq || lastMove?.to === sq;
             const targetInfo = targetSquaresMap.get(sq);
             const isCheckedKing = parsed.checkKingSquare === sq;
+            const isStalemateKing =
+              endgameOverlay?.kingKind === 'stalemate' && endgameOverlay.kingSquare === sq;
+            const isSealedEscape = sealedSquareSet.has(sq);
             const isThreatened = threatSet.has(sq);
             const isLessonTarget = lessonTargetSet.has(sq);
 
@@ -228,6 +281,25 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                       background:
                         'radial-gradient(circle, rgba(194,59,51,0.88) 0%, rgba(194,59,51,0.48) 52%, rgba(194,59,51,0) 78%)',
                     }}
+                  />
+                )}
+
+                {/* Stalemate king amber halo */}
+                {isStalemateKing && !isCheckedKing && (
+                  <span
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background:
+                        'radial-gradient(circle, rgba(245,158,11,0.82) 0%, rgba(217,119,6,0.42) 55%, rgba(217,119,6,0) 80%)',
+                    }}
+                  />
+                )}
+
+                {/* Sealed escape square overlay */}
+                {isSealedEscape && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-[#E11D48]/24 border border-[#E11D48]/50"
                   />
                 )}
 
@@ -299,6 +371,56 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           })
         )}
       </div>
+
+      {/* Endgame Killing & Escape-Cutoff Arrows */}
+      {endgameArrows.length > 0 && (
+        <svg
+          viewBox="0 0 800 800"
+          className="pointer-events-none absolute inset-0 w-full h-full z-30"
+          aria-hidden="true"
+        >
+          <defs>
+            <marker
+              id="chess-pro-mate-arrow"
+              markerWidth="4.2"
+              markerHeight="4.2"
+              refX="2.4"
+              refY="2.1"
+              orient="auto"
+            >
+              <polygon points="0 0, 4.2 2.1, 0 4.2" fill="#E11D48" fillOpacity="0.92" />
+            </marker>
+            <marker
+              id="chess-pro-cutoff-arrow"
+              markerWidth="4.2"
+              markerHeight="4.2"
+              refX="2.4"
+              refY="2.1"
+              orient="auto"
+            >
+              <polygon points="0 0, 4.2 2.1, 0 4.2" fill="#D97706" fillOpacity="0.88" />
+            </marker>
+          </defs>
+          {endgameArrows.map((arrow) => (
+            <line
+              key={arrow.key}
+              x1={arrow.x1}
+              y1={arrow.y1}
+              x2={arrow.x2}
+              y2={arrow.y2}
+              stroke={arrow.kind === 'checkmate' ? '#E11D48' : '#D97706'}
+              strokeOpacity={arrow.kind === 'checkmate' ? '0.9' : '0.82'}
+              strokeWidth={arrow.kind === 'checkmate' ? '18' : '14'}
+              strokeLinecap="round"
+              markerEnd={
+                arrow.kind === 'checkmate'
+                  ? 'url(#chess-pro-mate-arrow)'
+                  : 'url(#chess-pro-cutoff-arrow)'
+              }
+            />
+          ))}
+        </svg>
+      )}
 
       {/* Coach / Lesson Hint Arrow Overlay */}
       {hintArrow && (

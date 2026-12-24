@@ -239,29 +239,44 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
                 <div className="flex items-center gap-3 shrink-0">
                   <div className="text-right tabular-nums">
-                    <div
-                      className={`text-sm font-bold ${
-                        outcome === 'win'
-                          ? 'text-[#2E7D52]'
+                    <div className="flex items-center justify-end gap-1.5">
+                      <span
+                        className={`text-sm font-bold ${
+                          outcome === 'win'
+                            ? 'text-[#2E7D52]'
+                            : outcome === 'loss'
+                              ? 'text-[#C23B33]'
+                              : 'text-[#666057]'
+                        }`}
+                      >
+                        {outcome === 'win'
+                          ? t.history.win
                           : outcome === 'loss'
-                            ? 'text-[#C23B33]'
-                            : 'text-[#666057]'
-                      }`}
-                    >
-                      {outcome === 'win'
-                        ? t.history.win
-                        : outcome === 'loss'
-                          ? t.history.loss
-                          : t.history.draw}
-                      {mySettlement && (
-                        <span className="ml-1.5 text-xs font-semibold">
-                          ({mySettlement.eloDelta >= 0 ? '+' : ''}
-                          {mySettlement.eloDelta})
+                            ? t.history.loss
+                            : t.history.draw}
+                      </span>
+                      {mySettlement ? (
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${
+                            mySettlement.eloDelta > 0
+                              ? 'bg-[#EAF5EE] border-[#B7DEC5] text-[#1E6B42]'
+                              : mySettlement.eloDelta < 0
+                                ? 'bg-[#FDF1F0] border-[#EBC5C2] text-[#B8322A]'
+                                : 'bg-[#F4F1EA] border-[#DED6C8] text-[#5C5349]'
+                          }`}
+                        >
+                          {mySettlement.eloDelta >= 0 ? '+' : ''}
+                          {mySettlement.eloDelta} Elo
                         </span>
-                      )}
+                      ) : !rec.rated ? (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#F4F1EA] border border-[#DED6C8] text-[#665C52]">
+                          {t.common.casual}
+                        </span>
+                      ) : null}
                     </div>
-                    <div className="text-[11px] text-[#666057] hidden sm:block">
+                    <div className="text-[11px] text-[#666057] hidden sm:block mt-0.5">
                       {getStatusReason(rec.status, t)}
+                      {mySettlement ? ` · ${mySettlement.eloAfter} Elo` : ''}
                     </div>
                   </div>
 

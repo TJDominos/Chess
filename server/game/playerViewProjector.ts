@@ -80,6 +80,7 @@ export function projectStateForPlayer(
   const canActMove =
     status === 'active' &&
     countdownRemainingSec <= 0 &&
+    drawOfferBy === null &&
     viewerSeatColor !== null &&
     turn === viewerSeatColor;
   const canJoinWhite = status === 'active' && Boolean(whiteSeat && whiteSeat.kind !== 'human');

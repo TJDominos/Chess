@@ -240,6 +240,7 @@ export class MockChessBackendClient implements IChessBackendClient {
           });
         },
         onNotice: (msg) => this.callbacks.onNotice?.(msg),
+        onDrawDeclined: (info) => this.callbacks.onDrawDeclined?.(info),
       },
     });
 

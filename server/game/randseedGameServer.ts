@@ -43,6 +43,7 @@ import { RoomAsyncWorker } from './roomAsyncWorker.ts';
 import {
   applyDrainedAsyncJobsToState,
   buildSettlementJobParams,
+  computeArchiveSettlementPreview,
   hydrateSeatsAndLeaderboard,
   sanitizePersistenceOutcome,
 } from './serverStatsSync.ts';
@@ -378,6 +379,7 @@ export function createRandseedChessGameServer(
         return { over: false };
       }
       const winnerPlayerId = state.winner ? state.seats[state.winner].playerId : undefined;
+      const settlement = computeArchiveSettlementPreview(state);
       return {
         over: true,
         summary: {
@@ -391,6 +393,11 @@ export function createRandseedChessGameServer(
             status: state.status,
             plyCount: state.history.length,
             durableSaved: state.persistence?.durableSaved ?? false,
+            mode: state.mode,
+            rated: state.rated,
+            timeControlId: state.timeControlId,
+            seats: { w: state.seats.w, b: state.seats.b },
+            settlement,
           },
         },
         nextMatchPolicy: {

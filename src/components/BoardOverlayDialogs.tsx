@@ -1,6 +1,8 @@
 import React from 'react';
-import { Bot, Swords, X } from 'lucide-react';
+import { Bot, Handshake, Route, Swords, X } from 'lucide-react';
 import type { TranslationDict } from '../i18n/translations';
+import type { DrawModalState } from '../shared/chessInteractionHelpers';
+import type { EndgameExplanation } from '../shared/endgameExplanation';
 import type {
   ChessColor,
   GameStatus,
@@ -35,6 +37,7 @@ export interface PostMatchSettlementDialogProps {
   activeTable: RoomTableSnapshot;
   playerColor: ChessColor | null;
   mySettlement: RatingDeltaSummary | null;
+  endgameExplanation?: EndgameExplanation | null;
   t: TranslationDict;
   onReturnToPlay: () => void;
   onReviewGame: () => void;
@@ -44,17 +47,28 @@ export const PostMatchSettlementDialog: React.FC<PostMatchSettlementDialogProps>
   activeTable,
   playerColor,
   mySettlement,
+  endgameExplanation = null,
   t,
   onReturnToPlay,
   onReviewGame,
-}) => (
+}) => {
+  const isMate = activeTable.status === 'checkmate';
+  const isStalemate = activeTable.status === 'stalemate';
+  const reviewCtaLabel =
+    isMate && endgameExplanation?.hasVisualLines
+      ? t.match.viewCheckmateLine
+      : isStalemate && endgameExplanation?.hasVisualLines
+        ? t.match.viewBoardReason
+        : t.match.reviewGame;
+
+  return (
   <div
-    className="absolute inset-0 z-30 bg-transparent flex items-center justify-center p-4"
+    className="absolute inset-0 z-30 bg-transparent flex items-center justify-center p-3 sm:p-4"
     role="dialog"
     aria-modal="true"
     aria-labelledby="settlement-card-title"
   >
-    <div className="w-full max-w-[360px] bg-white border-2 border-[#D8B048] rounded-2xl shadow-[0_20px_56px_rgba(30,21,19,0.28)] p-5 flex flex-col gap-4">
+    <div className="w-full max-w-[376px] bg-white border-2 border-[#D8B048] rounded-2xl shadow-[0_20px_56px_rgba(30,21,19,0.28)] p-4 flex flex-col gap-3">
       <div className="text-center">
         <div
           id="settlement-card-title"
@@ -72,10 +86,44 @@ export const PostMatchSettlementDialog: React.FC<PostMatchSettlementDialogProps>
               ? t.match.victory
               : t.match.defeat}
         </div>
-        <p className="text-xs text-[#666057] mt-1">
+        <p className="text-xs text-[#666057] mt-0.5">
           {getGameEndReason(activeTable.status, t)} · {activeTable.history.length} plies
         </p>
       </div>
+
+      {/* Endgame Rule & Killing-Line Explanation */}
+      {endgameExplanation && endgameExplanation.summary && (
+        <div
+          className={`rounded-xl border px-3 py-2.5 text-left ${
+            isMate
+              ? 'bg-[#FDF3F2] border-[#E7C2BC]'
+              : isStalemate
+                ? 'bg-[#FEF9EC] border-[#E8D29B]'
+                : 'bg-[#FAF7F2] border-[#E6DFD2]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <span
+              className={`text-[11px] font-bold tracking-wide ${
+                isMate ? 'text-[#A82820]' : isStalemate ? 'text-[#9A6300]' : 'text-[#5C4E41]'
+              }`}
+            >
+              {endgameExplanation.title}
+            </span>
+            {endgameExplanation.finalMoveBadge && (
+              <span className="text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded bg-white/85 border border-[#DDD4C5] text-[#1F1A17]">
+                {endgameExplanation.finalMoveBadge}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-[#2B241E] leading-relaxed">{endgameExplanation.summary}</p>
+          {endgameExplanation.ruleNote && (
+            <p className="text-[11px] text-[#665C52] leading-snug mt-1.5 pt-1.5 border-t border-black/8">
+              {endgameExplanation.ruleNote}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Both Players Summary */}
       <div className="rounded-xl bg-[#FAF7F2] border border-[#E6DFD2] p-3 flex items-center justify-between gap-2">
@@ -149,14 +197,16 @@ export const PostMatchSettlementDialog: React.FC<PostMatchSettlementDialogProps>
         <button
           type="button"
           onClick={onReviewGame}
-          className="w-full h-10 rounded-lg bg-[#F4F2EE] hover:bg-[#EAE5DC] border border-[#E4E0D8] text-[#1F1D1A] text-xs font-semibold transition-colors"
+          className="w-full h-10 rounded-lg bg-[#F4F2EE] hover:bg-[#EAE5DC] border border-[#E4E0D8] text-[#1F1D1A] text-xs font-semibold transition-colors flex items-center justify-center gap-1.5"
         >
-          {t.match.reviewGame}
+          {endgameExplanation?.hasVisualLines && <Route className="w-3.5 h-3.5 text-[#6D271C]" />}
+          <span>{reviewCtaLabel}</span>
         </button>
       </div>
     </div>
   </div>
-);
+  );
+};
 
 export interface IdleBoardStartDialogProps {
   t: TranslationDict;
@@ -235,6 +285,100 @@ export const IdleBoardStartDialog: React.FC<IdleBoardStartDialogProps> = ({
           </div>
         </button>
       </div>
+    </div>
+  </div>
+);
+
+export interface DrawInteractionDialogProps {
+  modalState: NonNullable<DrawModalState>;
+  actionsDisabled: boolean;
+  t: TranslationDict;
+  onAcceptDraw: () => void;
+  onDeclineDraw: () => void;
+  onDismissNotice: () => void;
+}
+
+export const DrawInteractionDialog: React.FC<DrawInteractionDialogProps> = ({
+  modalState,
+  actionsDisabled,
+  t,
+  onAcceptDraw,
+  onDeclineDraw,
+  onDismissNotice,
+}) => (
+  <div
+    className="absolute inset-0 z-30 bg-transparent flex items-center justify-center p-4"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="draw-dialog-title"
+  >
+    <div className="w-full max-w-[348px] bg-white border-2 border-[#D8B048] rounded-2xl shadow-[0_20px_56px_rgba(30,21,19,0.32)] p-5 flex flex-col gap-4">
+      <div className="flex flex-col items-center text-center gap-2">
+        <div
+          className={`w-11 h-11 rounded-xl flex items-center justify-center border ${
+            modalState.kind === 'declined_notice'
+              ? 'bg-[#FDF1EF] border-[#E7C2BC] text-[#B83A32]'
+              : 'bg-[#FBF5E6] border-[#E2CA8C] text-[#6D271C]'
+          }`}
+        >
+          <Handshake className="w-5 h-5" />
+        </div>
+
+        <h3 id="draw-dialog-title" className="text-lg font-bold text-[#1F1A17] leading-tight">
+          {modalState.kind === 'incoming_offer'
+            ? t.match.drawRequestTitle
+            : modalState.kind === 'outgoing_pending'
+              ? t.match.drawOfferSentTitle
+              : t.match.drawDeclinedTitle}
+        </h3>
+
+        <p className="text-sm font-medium text-[#3A322C] leading-snug">
+          {modalState.kind === 'incoming_offer'
+            ? `${modalState.opponentName} · ${t.match.opponentOfferedDraw}`
+            : modalState.kind === 'outgoing_pending'
+              ? `${modalState.opponentName} · ${t.common.waiting}`
+              : `${modalState.opponentName} ${t.match.drawDeclinedBy}`}
+        </p>
+
+        <p className="text-xs text-[#665C52] leading-relaxed">
+          {modalState.kind === 'incoming_offer'
+            ? t.match.drawRequestHint
+            : modalState.kind === 'outgoing_pending'
+              ? t.match.drawOfferSentSub
+              : t.match.drawDeclinedHint}
+        </p>
+      </div>
+
+      {modalState.kind === 'incoming_offer' && (
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            disabled={actionsDisabled}
+            onClick={onDeclineDraw}
+            className="h-10 rounded-lg bg-[#F4F2EE] hover:bg-[#EAE5DC] border border-[#D8CEBD] text-[#1F1A17] text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {t.match.declineDraw}
+          </button>
+          <button
+            type="button"
+            disabled={actionsDisabled}
+            onClick={onAcceptDraw}
+            className="h-10 rounded-lg bg-[#216342] hover:bg-[#184D32] text-[#FDFBF7] text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {t.match.acceptDraw}
+          </button>
+        </div>
+      )}
+
+      {modalState.kind === 'declined_notice' && (
+        <button
+          type="button"
+          onClick={onDismissNotice}
+          className="w-full h-10 rounded-lg bg-[#6D271C] hover:bg-[#531C13] text-[#FBF4E4] text-sm font-semibold transition-colors"
+        >
+          {t.match.continueMatch}
+        </button>
+      )}
     </div>
   </div>
 );

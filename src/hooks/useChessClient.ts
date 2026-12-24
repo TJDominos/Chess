@@ -42,10 +42,15 @@ function createInitialClientState(): ChessBackendState {
   };
 }
 
-export function useChessClient(onTableOpened?: (role: 'player' | 'spectator') => void) {
+export function useChessClient(
+  onTableOpened?: (role: 'player' | 'spectator') => void,
+  onDrawDeclined?: (info: { tableId: string; declinedByName: string }) => void
+) {
   const clientRef = useRef<IChessBackendClient | null>(null);
   const onTableOpenedRef = useRef(onTableOpened);
   onTableOpenedRef.current = onTableOpened;
+  const onDrawDeclinedRef = useRef(onDrawDeclined);
+  onDrawDeclinedRef.current = onDrawDeclined;
 
   const [state, setState] = useState<ChessBackendState>(createInitialClientState);
   const [toast, setToast] = useState<string | null>(null);
@@ -75,6 +80,11 @@ export function useChessClient(onTableOpened?: (role: 'player' | 'spectator') =>
       onNotice: (msg) => {
         if (!cancelled) {
           showToast(msg);
+        }
+      },
+      onDrawDeclined: (info) => {
+        if (!cancelled) {
+          onDrawDeclinedRef.current?.(info);
         }
       },
     }).then((loaded) => {

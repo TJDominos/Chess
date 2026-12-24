@@ -13,7 +13,6 @@ import {
   type MatchControlActionType,
 } from '../../src/shared/actionGuard.ts';
 import {
-  BOT_PROFILES,
   TIME_CONTROLS,
   type BotLevel,
   type ChessActionPayload,
@@ -22,10 +21,12 @@ import {
   type TableSeat,
 } from '../../src/shared/types.ts';
 import {
+  evaluateBotDrawDecision,
   evaluateGameStatus,
   moveToUci,
   parseUci,
 } from '../../src/shared/chessEngine.ts';
+import { resolveBotProfile } from '../../src/shared/bots/botRegistry.ts';
 import { DEFAULT_STARTING_ELO, getLeagueTierInfo } from '../../src/shared/league.ts';
 import { applyMoveClockTransition, isValidServerTimeMs } from './clockController.ts';
 import type { AuthoritativeChessState } from './types.ts';
@@ -85,15 +86,14 @@ export function makeHumanSeat(
 }
 
 export function makeBotSeat(botLevel: BotLevel): TableSeat {
-  const spec = BOT_PROFILES[botLevel];
-  const tier = getLeagueTierInfo(spec.elo);
+  const spec = resolveBotProfile(botLevel);
   return {
-    playerId: spec.id,
-    displayName: spec.name,
+    playerId: `bot-${spec.id}`,
+    displayName: spec.displayName,
     kind: 'bot',
     elo: spec.elo,
-    level: tier.level,
-    titleCode: tier.titleCode,
+    level: spec.level,
+    titleCode: spec.titleCode,
     connected: true,
   };
 }
@@ -226,7 +226,13 @@ export function applyChessPlayerAction(
     }
     const oppColor: ChessColor = playerColor === 'w' ? 'b' : 'w';
     if (state.seats[oppColor].kind === 'bot') {
-      if (state.history.length >= 40) {
+      const drawDecision = evaluateBotDrawDecision({
+        fen: state.fen,
+        botLevel: state.botLevel,
+        botColor: oppColor,
+        plyCount: state.history.length,
+      });
+      if (drawDecision.accept) {
         state.status = 'draw_agreement';
         state.winner = null;
         state.drawOfferBy = null;
@@ -284,6 +290,7 @@ export function applyChessPlayerAction(
       return { accepted: false, reason: 'ACTION_PRECONDITION_FAILED' };
     }
     if (state.countdownRemainingSec > 0) return { accepted: false, reason: 'MATCH_STARTING' };
+    if (state.drawOfferBy !== null) return { accepted: false, reason: 'DRAW_OFFER_PENDING' };
     if (state.turn !== playerColor) return { accepted: false, reason: 'NOT_YOUR_TURN' };
     const tc = TIME_CONTROLS[state.timeControlId];
     const needsServerTime =

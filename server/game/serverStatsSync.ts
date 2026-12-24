@@ -1,6 +1,11 @@
-import { DEFAULT_STARTING_ELO, getLeagueTierInfo } from '../../src/shared/league.ts';
+import {
+  calculatePlayerSettlement,
+  DEFAULT_STARTING_ELO,
+  getLeagueTierInfo,
+  hydratePlayerProfile,
+} from '../../src/shared/league.ts';
 import { toSeatStatsKey } from '../../src/shared/seatKey.ts';
-import type { TableSeat } from '../../src/shared/types.ts';
+import type { ChessColor, RatingDeltaSummary, TableSeat } from '../../src/shared/types.ts';
 import type {
   ChessPlatformDataStore,
   ChessSeatStatsDoc,
@@ -160,6 +165,53 @@ export function applyDrainedAsyncJobsToState(
   }
 
   return changed;
+}
+
+/**
+ * Computes authoritative or deterministic preview Elo settlement deltas for finished matches
+ * so RandSeed Archive `summary.extra.settlement` always carries per-player Elo changes.
+ */
+export function computeArchiveSettlementPreview(
+  state: AuthoritativeChessState
+): RatingDeltaSummary[] {
+  if (Array.isArray(state.ratingSettlement) && state.ratingSettlement.length > 0) {
+    return state.ratingSettlement;
+  }
+  if (state.status === 'active') return [];
+
+  const summaries: RatingDeltaSummary[] = [];
+  const colors: ChessColor[] = ['w', 'b'];
+  for (const color of colors) {
+    const seat = state.seats[color];
+    if (seat.kind !== 'human') continue;
+    const opp = state.seats[color === 'w' ? 'b' : 'w'];
+    const stats = state.seatStats[seat.playerId] ?? makeBaselineSeatStats(seat.playerId, seat.elo);
+    const profile = hydratePlayerProfile({
+      playerId: seat.playerId,
+      displayName: seat.displayName,
+      elo: stats.elo,
+      peakElo: stats.peakElo,
+      seasonScore: stats.seasonScore,
+      wins: stats.wins,
+      draws: stats.draws,
+      losses: stats.losses,
+      currentStreak: stats.currentStreak,
+      bestStreak: stats.bestStreak,
+      ratedGamesCount: stats.ratedGames,
+      updatedAt: stats.updatedAtMs,
+    });
+    const score: 1 | 0.5 | 0 = state.winner === null ? 0.5 : state.winner === color ? 1 : 0;
+    const { summary } = calculatePlayerSettlement({
+      profile,
+      color,
+      opponentElo: opp.elo,
+      score,
+      isBotOpponent: opp.kind === 'bot',
+      rated: state.rated,
+    });
+    summaries.push(summary);
+  }
+  return summaries;
 }
 
 export function applySettlementResultSync(

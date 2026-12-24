@@ -1,15 +1,25 @@
 import React from 'react';
-import { Clock, Play, Shuffle } from 'lucide-react';
+import { Bot, Clock, Play, Shuffle } from 'lucide-react';
 import {
   TIME_CONTROLS,
   type BotLevel,
+  type PlayerProfile,
   type SidePreference,
   type TimeControlId,
 } from '../shared/types';
-import { formatTimeControlHuman, type TranslationDict } from '../i18n/translations';
+import { previewMatchEloStakes } from '../shared/league';
+import {
+  getBotAlgorithm,
+  listBotProfiles,
+  resolveBotProfile,
+} from '../shared/bots/botRegistry';
+import {
+  formatTimeControlHuman,
+  type Locale,
+  type TranslationDict,
+} from '../i18n/translations';
 import {
   QUICK_CLOCK_OPTIONS,
-  QUICK_OPPONENT_STEPS,
   QUICK_SIDE_OPTIONS,
   clockToOptionIndex,
   formatCompactClockToken,
@@ -23,7 +33,9 @@ import { ChessPieceSvg } from './ChessPieceSvg';
 export type { QuickOpponentId };
 
 interface QuickMatchDockProps {
+  locale: Locale;
   t: TranslationDict;
+  playerProfile?: PlayerProfile | null;
   selectedOpponent: QuickOpponentId;
   onSelectOpponent: (id: QuickOpponentId) => void;
   selectedSide: SidePreference;
@@ -44,27 +56,6 @@ interface QuickMatchDockProps {
   onInteract?: () => void;
 }
 
-const DIFFICULTY_ACCENTS: Record<
-  QuickOpponentId,
-  { text: string; fill: string; border: string }
-> = {
-  novice: {
-    text: 'text-[#1E6A5E]',
-    fill: 'bg-[#267D6F]',
-    border: 'border-[#267D6F]',
-  },
-  club: {
-    text: 'text-[#A6600F]',
-    fill: 'bg-[#C87A19]',
-    border: 'border-[#C87A19]',
-  },
-  tactician: {
-    text: 'text-[#9A252A]',
-    fill: 'bg-[#A82C31]',
-    border: 'border-[#A82C31]',
-  },
-};
-
 const SIDE_THUMB_STYLES: Record<SidePreference, string> = {
   white: 'bg-white border border-[#1F1A17]/25 shadow-sm',
   black: 'bg-[#1C1412] border border-[#C89F3C]/75 shadow-sm',
@@ -72,7 +63,9 @@ const SIDE_THUMB_STYLES: Record<SidePreference, string> = {
 };
 
 export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
+  locale,
   t,
+  playerProfile,
   selectedOpponent,
   onSelectOpponent,
   selectedSide,
@@ -87,23 +80,28 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
   highlighted = false,
   onInteract,
 }) => {
+  const botProfiles = listBotProfiles();
+  const maxStep = Math.max(1, botProfiles.length - 1);
   const stepIdx = opponentToStepIndex(selectedOpponent);
-  const stepPct = stepIdx * 50;
-  const activeAccent = DIFFICULTY_ACCENTS[selectedOpponent];
+  const stepPct = (stepIdx / maxStep) * 100;
+  const activeProfile = resolveBotProfile(selectedOpponent);
+  const activeAlgorithm = getBotAlgorithm(activeProfile.algorithmId);
+  const activeAccent = activeProfile.accent;
+  const algorithmLabel = activeAlgorithm?.name[locale] ?? activeProfile.algorithmId;
+  const eloStakes = playerProfile
+    ? previewMatchEloStakes(playerProfile, activeProfile.elo, true)
+    : null;
+  const eloStakeShort = eloStakes
+    ? `${eloStakes.winDelta >= 0 ? '+' : ''}${eloStakes.winDelta}/${eloStakes.lossDelta}`
+    : null;
 
   const sideIdx = sideToOptionIndex(selectedSide);
   const clockIdx = clockToOptionIndex(selectedClock);
 
-  const difficultyLabels: Record<QuickOpponentId, string> = {
-    novice: t.playPanel.novice,
-    club: t.playPanel.club,
-    tactician: t.playPanel.tactician,
-  };
-
   const handlePlay = () => {
     onInteract?.();
     onStartMatch({
-      botLevel: selectedOpponent,
+      botLevel: activeProfile.id,
       timeControlId: selectedClock,
       sidePreference: selectedSide,
       rated: true,
@@ -122,50 +120,48 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
           : 'bg-[#FDFBF7] border border-[#D8CEBD] shadow-[0_6px_18px_rgba(30,21,19,0.08)]'
       }`}
     >
-      {/* Band 1: Tactile Match Controls — Distinct UI Metaphors per Control Group */}
+      {/* Band 1: Tactile Match Controls — Level Slider + Side Disc + Clock Rail + Play CTA */}
       <div className="px-2.5 py-1.5 sm:px-3 flex flex-col md:flex-row md:items-center gap-1.5 md:gap-2.5">
-        {/* Top Row on Narrow Mobile / Left Half on Medium+Desktop: Difficulty Slider + Side Disc Switch */}
-        <div className="flex items-center gap-2 md:flex-[1.35] min-w-0">
-          {/* 1. Difficulty Stepped Range Slider (滑条 + 滑块) */}
-          <div className="flex-1 min-w-[116px] flex flex-col gap-0.5">
+        <div className="flex items-center gap-2 md:flex-[1.45] min-w-0">
+          {/* 1. Extensible Bot Level Stepped Range Slider (Lv.0 -> Lv.N) */}
+          <div className="flex-1 min-w-[144px] flex flex-col gap-0.5">
             <div className="flex items-center justify-between px-0.5">
-              {QUICK_OPPONENT_STEPS.map((id) => {
-                const isActive = selectedOpponent === id;
+              {botProfiles.map((bot) => {
+                const isActive = activeProfile.id === bot.id;
                 return (
                   <button
-                    key={id}
+                    key={bot.id}
                     type="button"
-                    onClick={() => onSelectOpponent(id)}
+                    onClick={() => onSelectOpponent(bot.id)}
                     aria-pressed={isActive}
-                    className={`text-[11px] leading-none py-0.5 px-1 rounded transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6D271C]/35 ${
+                    title={`${bot.levelLabel} ${bot.displayName} (${bot.elo} Elo) · ${bot.tagline[locale]}`}
+                    className={`text-[11px] leading-none py-0.5 px-1 rounded tabular-nums transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6D271C]/35 ${
                       isActive
-                        ? `font-bold ${DIFFICULTY_ACCENTS[id].text}`
+                        ? `font-bold ${bot.accent.text}`
                         : 'font-medium text-[#7D7267] hover:text-[#1F1A17]'
                     }`}
                   >
-                    {difficultyLabels[id]}
+                    {bot.levelLabel}
                   </button>
                 );
               })}
             </div>
 
             <div className="relative h-5 flex items-center px-2">
-              {/* Recessed Track */}
               <div className="w-full h-1.5 rounded-full bg-[#E5DCCD] relative overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all duration-200 ease-out ${activeAccent.fill}`}
-                  style={{ width: `${Math.max(8, stepPct)}%` }}
+                  style={{ width: `${Math.max(6, stepPct)}%` }}
                 />
               </div>
 
-              {/* 3 Stop Detents */}
               <div
                 className="absolute inset-x-2 flex items-center justify-between pointer-events-none"
                 aria-hidden="true"
               >
-                {QUICK_OPPONENT_STEPS.map((id, idx) => (
+                {botProfiles.map((bot, idx) => (
                   <span
-                    key={id}
+                    key={bot.id}
                     className={`w-1.5 h-1.5 rounded-full transition-colors ${
                       idx <= stepIdx ? 'bg-white/90' : 'bg-[#C4B8A5]'
                     }`}
@@ -173,22 +169,20 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
                 ))}
               </div>
 
-              {/* Tactile Sliding Thumb */}
               <span
                 aria-hidden="true"
                 className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-white border-2 shadow-[0_2px_6px_rgba(30,21,19,0.22)] pointer-events-none transition-all duration-200 ease-out ${activeAccent.border}`}
-                style={{ left: `calc(8px + (100% - 16px) * ${stepIdx / 2})` }}
+                style={{ left: `calc(8px + (100% - 16px) * ${stepIdx / maxStep})` }}
               />
 
-              {/* Native Accessible Range Input (Supports Drag, Touch Scrub & Keyboard Arrows) */}
               <input
                 type="range"
                 min={0}
-                max={2}
+                max={maxStep}
                 step={1}
                 value={stepIdx}
                 aria-label={t.playPanel.opponentLabel}
-                aria-valuetext={difficultyLabels[selectedOpponent]}
+                aria-valuetext={`${activeProfile.levelLabel} ${activeProfile.displayName} · ${algorithmLabel}`}
                 onChange={(e) => onSelectOpponent(stepIndexToOpponent(Number(e.target.value)))}
                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer m-0"
               />
@@ -197,13 +191,12 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
 
           <div className="hidden md:block w-px h-7 bg-[#E2D8C7] shrink-0" aria-hidden="true" />
 
-          {/* 2. Side Icon-Only Sliding Disc Switch (棋子滑动圆盘开关) */}
+          {/* 2. Side Icon-Only Sliding Disc Switch */}
           <div
             role="group"
             aria-label={t.modal.side}
             className="relative w-[108px] h-8 sm:h-9 shrink-0 rounded-full bg-[#ECE3D4] border border-[#D4C7B4] p-0.5 grid grid-cols-3 items-center"
           >
-            {/* Animated Sliding Disc */}
             <span
               aria-hidden="true"
               className={`absolute top-0.5 left-0.5 bottom-0.5 w-[34px] rounded-full transition-transform duration-200 ease-out pointer-events-none ${SIDE_THUMB_STYLES[selectedSide]}`}
@@ -247,9 +240,8 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
 
         <div className="hidden md:block w-px h-7 bg-[#E2D8C7] shrink-0" aria-hidden="true" />
 
-        {/* Bottom Row on Narrow Mobile / Right Half on Medium+Desktop: Segmented Clock Rail + Dominant Play CTA */}
+        {/* Segmented Clock Rail + Dominant Play CTA */}
         <div className="flex items-center gap-2 md:flex-1 min-w-0">
-          {/* 3. Clock Recessed Sliding Segmented Rail (时钟刻度分段滑块) */}
           <div className="flex items-center gap-1.5 flex-[1.25] min-w-0">
             <Clock className="w-3.5 h-3.5 text-[#786D62] shrink-0 hidden sm:block" aria-hidden="true" />
             <div
@@ -257,7 +249,6 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
               aria-label={t.playPanel.timeLabel}
               className="relative flex-1 min-w-[108px] h-8 sm:h-9 rounded-xl bg-[#EFE7DA] border border-[#DBD0BE] p-0.5 grid grid-cols-3 items-center"
             >
-              {/* Animated Sliding White Pill */}
               <span
                 aria-hidden="true"
                 className="absolute top-0.5 left-0.5 bottom-0.5 w-[calc((100%-4px)/3)] rounded-[9px] bg-white border border-[#D4C7B4]/75 shadow-xs transition-transform duration-200 ease-out pointer-events-none"
@@ -288,7 +279,6 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
             </div>
           </div>
 
-          {/* 4. Dominant Elevated Emerald Play CTA (唯一实心主按钮) */}
           <button
             type="button"
             data-testid="quick-match-play-btn"
@@ -301,31 +291,48 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
         </div>
       </div>
 
-      {/* Band 2: Tactile Rocker Toggle Switches for Beginner Assist (拨动开关条) */}
-      <div className="px-2.5 sm:px-3 py-1 sm:py-1.5 bg-[#F4EDE1] border-t border-[#E0D5C3] flex items-center justify-between gap-2">
-        <span className="hidden sm:inline text-[11px] font-semibold text-[#5B5248] whitespace-nowrap">
-          {t.assist.title}
-        </span>
+      {/* Band 2: Selected Bot Identity (Name · Level · Elo · Algorithm) + Beginner Assist Switches */}
+      <div className="px-2.5 sm:px-3 py-1 sm:py-1.5 bg-[#F4EDE1] border-t border-[#E0D5C3] flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1">
+        <div
+          className="flex items-center gap-1.5 min-w-0 text-[11px] tabular-nums"
+          title={`${activeProfile.tagline[locale]}${eloStakes ? ` · Elo W ${eloStakes.winDelta >= 0 ? '+' : ''}${eloStakes.winDelta} / D ${eloStakes.drawDelta >= 0 ? '+' : ''}${eloStakes.drawDelta} / L ${eloStakes.lossDelta}` : ''}`}
+        >
+          <Bot className={`w-3.5 h-3.5 shrink-0 ${activeAccent.text}`} aria-hidden="true" />
+          <span className={`font-bold shrink-0 ${activeAccent.text}`}>
+            {activeProfile.levelLabel}
+          </span>
+          <span className="font-bold text-[#1F1A17] truncate">{activeProfile.displayName}</span>
+          <span className="text-[#786D62] shrink-0">· {activeProfile.elo}</span>
+          {eloStakeShort && (
+            <span
+              data-testid="bot-elo-stake"
+              className="font-semibold text-[#2E6F4E] shrink-0"
+            >
+              ({eloStakeShort})
+            </span>
+          )}
+          <span className="hidden lg:inline text-[#665C52] truncate">· {algorithmLabel}</span>
+        </div>
 
-        <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-4 w-full sm:w-auto">
+        <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
           <button
             type="button"
             role="switch"
             aria-checked={showMoveGuides}
             title={t.assist.moveGuidesTip}
             onClick={onToggleMoveGuides}
-            className="flex items-center gap-2 py-0.5 text-[11px] font-semibold text-[#3A322C] hover:text-[#1F1A17] whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E6F4E]/40 rounded"
+            className="flex items-center gap-1.5 py-0.5 text-[11px] font-semibold text-[#3A322C] hover:text-[#1F1A17] whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2E6F4E]/40 rounded"
           >
             <span>{t.assist.moveGuides}</span>
             <span
               aria-hidden="true"
-              className={`w-8 h-[18px] rounded-full p-0.5 flex items-center transition-colors duration-200 ${
+              className={`w-7 h-4 rounded-full p-0.5 flex items-center transition-colors duration-200 ${
                 showMoveGuides ? 'bg-[#2E6F4E]' : 'bg-[#C9BEB0]'
               }`}
             >
               <span
-                className={`w-3.5 h-3.5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
-                  showMoveGuides ? 'translate-x-3.5' : 'translate-x-0'
+                className={`w-3 h-3 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                  showMoveGuides ? 'translate-x-3' : 'translate-x-0'
                 }`}
               />
             </span>
@@ -337,18 +344,18 @@ export const QuickMatchDock: React.FC<QuickMatchDockProps> = ({
             aria-checked={showThreatAlerts}
             title={t.assist.threatAlertsTip}
             onClick={onToggleThreatAlerts}
-            className="flex items-center gap-2 py-0.5 text-[11px] font-semibold text-[#3A322C] hover:text-[#1F1A17] whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B83A32]/40 rounded"
+            className="flex items-center gap-1.5 py-0.5 text-[11px] font-semibold text-[#3A322C] hover:text-[#1F1A17] whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B83A32]/40 rounded"
           >
             <span>{t.assist.threatAlerts}</span>
             <span
               aria-hidden="true"
-              className={`w-8 h-[18px] rounded-full p-0.5 flex items-center transition-colors duration-200 ${
+              className={`w-7 h-4 rounded-full p-0.5 flex items-center transition-colors duration-200 ${
                 showThreatAlerts ? 'bg-[#B83A32]' : 'bg-[#C9BEB0]'
               }`}
             >
               <span
-                className={`w-3.5 h-3.5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
-                  showThreatAlerts ? 'translate-x-3.5' : 'translate-x-0'
+                className={`w-3 h-3 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                  showThreatAlerts ? 'translate-x-3' : 'translate-x-0'
                 }`}
               />
             </span>

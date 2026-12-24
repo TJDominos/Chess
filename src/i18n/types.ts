@@ -203,6 +203,19 @@ export interface TranslationDict {
     returnToPlay: string;
     leaveWatch: string;
     reviewGame: string;
+    drawRequestTitle: string;
+    drawRequestHint: string;
+    drawOfferSentTitle: string;
+    drawOfferSentSub: string;
+    drawDeclinedTitle: string;
+    drawDeclinedBy: string;
+    drawDeclinedHint: string;
+    continueMatch: string;
+    acceptDraw: string;
+    declineDraw: string;
+    viewCheckmateLine: string;
+    viewBoardReason: string;
+    endgameLines: string;
   };
   history: {
     title: string;

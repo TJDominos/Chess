@@ -1,14 +1,15 @@
 import { Chess } from 'chess.js';
 import {
   chooseBotMoveUciAsync,
+  evaluateBotDrawDecision,
   evaluateGameStatus,
   INITIAL_FEN,
   moveToUci,
   parseUci,
 } from '../shared/chessEngine';
-import { calculatePlayerSettlement, getLeagueTierInfo } from '../shared/league';
+import { resolveBotProfile } from '../shared/bots/botRegistry';
+import { calculatePlayerSettlement } from '../shared/league';
 import {
-  BOT_PROFILES,
   TIME_CONTROLS,
   type BotLevel,
   type ChessActionPayload,
@@ -25,6 +26,7 @@ export interface MockTableCallbacks {
   onSnapshot: (table: RoomTableSnapshot) => void;
   onSettled: (nextProfile: PlayerProfile, record: MatchHistoryRecord) => void;
   onNotice?: (message: string) => void;
+  onDrawDeclined?: (info: { tableId: string; declinedByName: string }) => void;
 }
 
 /**
@@ -53,8 +55,7 @@ export class MockTableSimulator {
     this.callbacks = params.callbacks;
 
     const tc = TIME_CONTROLS[params.timeControlId];
-    const botSpec = BOT_PROFILES[params.botLevel];
-    const botTier = getLeagueTierInfo(botSpec.elo);
+    const botSpec = resolveBotProfile(params.botLevel);
     const humanSeat: TableSeat = {
       playerId: params.profile.playerId,
       displayName: params.profile.displayName,
@@ -65,12 +66,12 @@ export class MockTableSimulator {
       connected: true,
     };
     const botSeat: TableSeat = {
-      playerId: `mock-${botSpec.id}`,
-      displayName: botSpec.name,
+      playerId: `mock-bot-${botSpec.id}`,
+      displayName: botSpec.displayName,
       kind: 'bot',
       elo: botSpec.elo,
-      level: botTier.level,
-      titleCode: botTier.titleCode,
+      level: botSpec.level,
+      titleCode: botSpec.titleCode,
       connected: true,
     };
 
@@ -141,11 +142,22 @@ export class MockTableSimulator {
     }
 
     if (action.type === 'offer_draw' && this.table.status === 'active') {
-      if (this.table.history.length >= 40) {
+      const oppColor: ChessColor = color === 'w' ? 'b' : 'w';
+      const drawDecision = evaluateBotDrawDecision({
+        fen: this.table.fen,
+        botLevel: this.table.botLevel,
+        botColor: oppColor,
+        plyCount: this.table.history.length,
+      });
+      if (drawDecision.accept) {
         this.finishGame('draw_agreement', null);
         return true;
       }
-      this.callbacks.onNotice?.('Bot declined the draw offer.');
+      const oppSeat = color === 'w' ? this.table.seats.b : this.table.seats.w;
+      this.callbacks.onDrawDeclined?.({
+        tableId: this.table.tableId,
+        declinedByName: oppSeat.displayName,
+      });
       return false;
     }
 
@@ -249,7 +261,7 @@ export class MockTableSimulator {
         if (!uci || this.table.status !== 'active' || this.table.fen !== fenSnapshot) return;
         this.commitMove(turnSnapshot, uci);
       });
-    }, 450);
+    }, 220);
   }
 
   private startLoop(): void {

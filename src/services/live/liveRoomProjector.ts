@@ -15,6 +15,7 @@ import {
   type TableSeat,
   type TimeControlId,
 } from '../../shared/types';
+import { isRegisteredBotId } from '../../shared/bots/botRegistry';
 import type { AuthoritativeWireState } from './randseedRoomAdapter';
 
 interface WireSeatStats {
@@ -322,10 +323,7 @@ export function projectRoomSnapshotToTable(
       : tc.initialMs;
 
   const mode: RoomMode = wire.mode === 'pvp' ? 'pvp' : 'bot';
-  const botLevel: BotLevel | null =
-    wire.botLevel === 'novice' || wire.botLevel === 'club' || wire.botLevel === 'tactician'
-      ? wire.botLevel
-      : null;
+  const botLevel: BotLevel | null = isRegisteredBotId(wire.botLevel) ? wire.botLevel : null;
   const winner: ChessColor | null =
     wire.winner === 'w' || wire.winner === 'b' ? wire.winner : null;
   const drawOfferBy: ChessColor | null =

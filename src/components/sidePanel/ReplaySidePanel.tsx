@@ -6,10 +6,12 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Route,
 } from 'lucide-react';
 import { TIME_CONTROLS, type MatchHistoryRecord } from '../../shared/types';
 import { formatTimeControlHuman, type TranslationDict } from '../../i18n/translations';
 import { buildPgnFromHistory } from '../../shared/chessEngine';
+import type { EndgameExplanation } from '../../shared/endgameExplanation';
 import { copyTextToClipboard } from './sidePanelHelpers';
 
 interface ReplaySidePanelProps {
@@ -22,6 +24,9 @@ interface ReplaySidePanelProps {
   onSetReplayPly?: (ply: number) => void;
   onExitReplay?: () => void;
   onToast: (message: string) => void;
+  endgameExplanation?: EndgameExplanation | null;
+  showEndgameLines?: boolean;
+  onToggleEndgameLines?: () => void;
 }
 
 export const ReplaySidePanel: React.FC<ReplaySidePanelProps> = ({
@@ -34,6 +39,9 @@ export const ReplaySidePanel: React.FC<ReplaySidePanelProps> = ({
   onSetReplayPly,
   onExitReplay,
   onToast,
+  endgameExplanation = null,
+  showEndgameLines = true,
+  onToggleEndgameLines,
 }) => {
   const [replayMovePage, setReplayMovePage] = useState(0);
 
@@ -136,6 +144,48 @@ export const ReplaySidePanel: React.FC<ReplaySidePanelProps> = ({
           )}
         </div>
       </div>
+
+      {/* Endgame Rule & Killing-Line Card */}
+      {endgameExplanation && endgameExplanation.summary && (
+        <div
+          className={`shrink-0 rounded-lg border p-2.5 flex flex-col gap-1 ${
+            replayRecord.status === 'checkmate'
+              ? 'bg-[#FDF3F2] border-[#E7C2BC]'
+              : replayRecord.status === 'stalemate'
+                ? 'bg-[#FEF9EC] border-[#E8D29B]'
+                : 'bg-[#FAF9F6] border-[#E4E0D8]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-xs font-bold text-[#1F1D1A] truncate">
+                {endgameExplanation.title}
+              </span>
+              {endgameExplanation.finalMoveBadge && (
+                <span className="text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded bg-white/85 border border-[#DDD4C5] text-[#1F1A17] shrink-0">
+                  {endgameExplanation.finalMoveBadge}
+                </span>
+              )}
+            </div>
+            {endgameExplanation.hasVisualLines && onToggleEndgameLines && (
+              <button
+                type="button"
+                aria-pressed={showEndgameLines && replayPly >= replayRecord.moves.length}
+                onClick={onToggleEndgameLines}
+                className={`px-2 py-1 rounded-md border text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                  showEndgameLines && replayPly >= replayRecord.moves.length
+                    ? 'bg-[#6D271C] border-[#6D271C] text-[#FBF4E4]'
+                    : 'bg-white border-[#D8CEBD] text-[#3F3B35] hover:bg-[#F4F2EE]'
+                }`}
+              >
+                <Route className="w-3 h-3 shrink-0" />
+                <span>{t.match.endgameLines}</span>
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] text-[#332B24] leading-snug">{endgameExplanation.summary}</p>
+        </div>
+      )}
 
       {/* Paginated SAN Move List */}
       <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">

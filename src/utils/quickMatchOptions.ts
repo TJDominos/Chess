@@ -1,12 +1,16 @@
-import type { SidePreference, TimeControlId } from '../shared/types';
+import {
+  listBotProfiles,
+  normalizeBotId,
+} from '../shared/bots/botRegistry';
+import type { BotLevel, SidePreference, TimeControlId } from '../shared/types';
 
-export type QuickOpponentId = 'novice' | 'club' | 'tactician';
+export type QuickOpponentId = BotLevel;
 
-export const QUICK_OPPONENT_STEPS: readonly QuickOpponentId[] = [
-  'novice',
-  'club',
-  'tactician',
-] as const;
+export function getQuickOpponentSteps(): readonly QuickOpponentId[] {
+  return listBotProfiles().map((profile) => profile.id);
+}
+
+export const QUICK_OPPONENT_STEPS: readonly QuickOpponentId[] = getQuickOpponentSteps();
 
 export const QUICK_SIDE_OPTIONS: readonly SidePreference[] = [
   'white',
@@ -21,13 +25,16 @@ export const QUICK_CLOCK_OPTIONS: readonly TimeControlId[] = [
 ] as const;
 
 export function opponentToStepIndex(id: QuickOpponentId): number {
-  const idx = QUICK_OPPONENT_STEPS.indexOf(id);
-  return idx >= 0 ? idx : 1;
+  const steps = getQuickOpponentSteps();
+  const canonical = normalizeBotId(id);
+  const idx = steps.indexOf(canonical);
+  return idx >= 0 ? idx : Math.min(2, Math.max(0, steps.length - 1));
 }
 
 export function stepIndexToOpponent(index: number): QuickOpponentId {
-  const clamped = Math.max(0, Math.min(QUICK_OPPONENT_STEPS.length - 1, Math.round(index)));
-  return QUICK_OPPONENT_STEPS[clamped];
+  const steps = getQuickOpponentSteps();
+  const clamped = Math.max(0, Math.min(steps.length - 1, Math.round(index)));
+  return steps[clamped] ?? 'lv2_valkyrie';
 }
 
 export function sideToOptionIndex(side: SidePreference): number {

@@ -45,6 +45,9 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
   replayPly = 0,
   onSetReplayPly,
   onExitReplay,
+  endgameExplanation = null,
+  showEndgameLines = true,
+  onToggleEndgameLines,
 }) => {
   const [lobbyTab, setLobbyTab] = useState<'challenges' | 'matches' | 'online'>('challenges');
   const [moveListNode, setMoveListNode] = useState<HTMLDivElement | null>(null);
@@ -95,6 +98,9 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
         onSetReplayPly={onSetReplayPly}
         onExitReplay={onExitReplay}
         onToast={onToast}
+        endgameExplanation={endgameExplanation}
+        showEndgameLines={showEndgameLines}
+        onToggleEndgameLines={onToggleEndgameLines}
       />
     );
   }
@@ -121,6 +127,9 @@ export const BoardSidePanel: React.FC<BoardSidePanelProps> = ({
         onAction={onAction}
         onReturnToPlay={onReturnToPlay}
         onToast={onToast}
+        endgameExplanation={endgameExplanation}
+        showEndgameLines={showEndgameLines}
+        onToggleEndgameLines={onToggleEndgameLines}
       />
     );
   }

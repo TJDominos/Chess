@@ -1,5 +1,6 @@
 import { BoardSidePanel } from './components/BoardSidePanel';
 import {
+  DrawInteractionDialog,
   IdleBoardStartDialog,
   PostMatchSettlementDialog,
 } from './components/BoardOverlayDialogs';
@@ -70,6 +71,9 @@ export default function App() {
         ctrl.setReplayRecord(null);
         ctrl.setMobileDrawer('board');
       }}
+      endgameExplanation={ctrl.endgameExplanation}
+      showEndgameLines={ctrl.showEndgameLines}
+      onToggleEndgameLines={ctrl.toggleEndgameLines}
     />
   );
 
@@ -158,6 +162,7 @@ export default function App() {
                       showMoveGuides={ctrl.showMoveGuides}
                       threatSquares={ctrl.threatSquares}
                       hintMove={ctrl.activeHintMove}
+                      endgameOverlay={ctrl.activeEndgameOverlay}
                       idlePromptMode={ctrl.isIdleHomeBoard}
                       onIdleBoardClick={ctrl.handleIdleBoardClick}
                       countdownMs={ctrl.showingActiveTable && activeTable ? activeTable.countdownMs : 0}
@@ -167,11 +172,23 @@ export default function App() {
                       onMove={ctrl.handleBoardMove}
                     />
 
+                    {ctrl.drawModalState && (
+                      <DrawInteractionDialog
+                        modalState={ctrl.drawModalState}
+                        actionsDisabled={ctrl.actionsLocked}
+                        t={t}
+                        onAcceptDraw={ctrl.handleAcceptDraw}
+                        onDeclineDraw={ctrl.handleDeclineDraw}
+                        onDismissNotice={ctrl.handleDismissDrawNotice}
+                      />
+                    )}
+
                     {ctrl.showSettlementModal && activeTable && (
                       <PostMatchSettlementDialog
                         activeTable={activeTable}
                         playerColor={ctrl.playerColor}
                         mySettlement={ctrl.mySettlement}
+                        endgameExplanation={ctrl.endgameExplanation}
                         t={t}
                         onReturnToPlay={ctrl.handleConfirmReturnToPlay}
                         onReviewGame={() => ctrl.setDismissedSettlementTableId(activeTable.tableId)}
@@ -198,7 +215,9 @@ export default function App() {
                   ) : ctrl.isIdleHomeBoard ? (
                     <div className="w-full px-1.5 md:px-0 shrink-0">
                       <QuickMatchDock
+                        locale={ctrl.locale}
                         t={t}
+                        playerProfile={client.profile}
                         selectedOpponent={ctrl.quickOpponent}
                         onSelectOpponent={ctrl.setQuickOpponent}
                         selectedSide={ctrl.quickSide}
